@@ -46,6 +46,8 @@ class Settings(BaseModel):
     planner_model: str = ""
     chat_model: str = ""
     judge_model: str = ""
+    # steering strength for the character's steps on an MLX model: None = the controller learns it (Thompson over steer.LEVELS); a number pins it
+    steer_eps: float | None = Field(None, ge=0, le=0.03)
     # the dory engine: its own llama-server build, started on demand when a role picks "dory"; empty command = no dory engine
     dory_cmd: str = ""
     dory_url: str = "http://127.0.0.1:8080/v1"

@@ -491,6 +491,8 @@ def test_pick_steer_skips_the_truth_fit_when_eps_is_zero(monkeypatch):
     assert harness.pick_steer(settings.get_all()) == ("w", 0.0, "")
     monkeypatch.setattr(harness, "steer_arms", lambda: {0.0: (1.0, 9.0), 0.01: (1.0, 9.0), 0.02: (1.0, 9.0), 0.03: (9.0, 1.0)})
     assert harness.pick_steer(settings.get_all()) == ("w", 0.03, "t")
+    settings.update({"steer_eps": 0.02})  # pinned: the arms are not asked
+    assert harness.pick_steer(settings.get_all()) == ("w", 0.02, "t")
 
 
 def test_a_planner_that_recites_the_catalogue_still_answers_the_open_questions(monkeypatch):

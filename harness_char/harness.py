@@ -407,8 +407,11 @@ def pick_steer(s: settings.Settings) -> tuple[str, float, str]:
     llm.ensure(s, s.chat_model or s.model_name)  # before the fit reads its hidden states: one model in memory at a time
     if not (concept := steering.world_concept()):
         return "", 0.0, ""
-    A = steer_arms()
-    eps = max(steering.LEVELS, key=lambda e: random.betavariate(*A[e]))
+    if s.steer_eps is not None:
+        eps = s.steer_eps  # pinned in settings
+    else:
+        A = steer_arms()
+        eps = max(steering.LEVELS, key=lambda e: random.betavariate(*A[e]))
     return concept, eps, steering.truth_concept() if eps > 0 else ""  # the truth fit is only needed when it will steer
 
 
