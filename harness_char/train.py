@@ -191,9 +191,9 @@ def _fit_all(models: list[str]) -> list[dict[str, Any]]:
             raise RuntimeError("A run is going: fit when it ends, so the two do not swap models under each other.")
         t0 = time.time()
         llm.ensure(settings.get_all(), m)
-        w, t = steer.world_concept(), steer.truth_concept()
+        w, t, f = steer.world_concept(), steer.truth_concept(), steer.fact_concepts(); steer.live_keys()
         fit = lambda c: round(float(steer.vectors(c)["corr"].max()), 3) if c else None  # its best layer: how cleanly the concept separates
-        out.append({"model": m, "world": w, "world_fit": fit(w), "truth": t, "truth_fit": fit(t), "seconds": round(time.time() - t0)})
+        out.append({"model": m, "world": w, "world_fit": fit(w), "truth": t, "truth_fit": fit(t), "facts": len(f), "seconds": round(time.time() - t0)})
         char._engine("fit", "ok" if w else "skipped", f"{m}: world {w or '-'} ({fit(w)}) · truth {t or 'not enough facts yet'} ({fit(t)})")
     return out
 

@@ -50,7 +50,8 @@ def _wiki(name: str, where: str = "") -> dict[str, Any]:
     api, flat = "https://en.wikipedia.org/w/", re.sub(r"(?i)\s+from\s+.*$", "", name.replace(".", ""))  # "Alfred From Batman": search "Alfred", the work goes in `where`
     hits = _get(api + "rest.php/v1/search/page?" + urllib.parse.urlencode({"q": f"{flat} {where} fictional character", "limit": 6})).get("pages") or []
     first = flat.split()[0].lower() if flat.split() else ""
-    hits.sort(key=lambda x: first not in x["title"].lower())  # the character's own article ("Alfred Pennyworth") before the work that mentions it ("Batman (serial)")
+    whole = flat.lower().strip()  # its own article by its whole name ("Sherlock Holmes") before one that holds it ("Minor Sherlock Holmes characters")
+    hits.sort(key=lambda x: (x["title"].lower() != whole, whole not in x["title"].lower(), first not in x["title"].lower()))  # then the character's own article ("Alfred Pennyworth") before the work that mentions it ("Batman (serial)")
     for hit in hits:
         if "disambiguation" in hit["title"].lower() or "same term" in (hit.get("description") or ""):
             continue

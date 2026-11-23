@@ -2,7 +2,7 @@
 // ---------- /char as a 3D web: Dot is a sphere, what it knows is a mesh of neurons round it, its variables orbit close in ----------
 // Everything the learning loop does is something you can watch here. Near things are big and labelled, far things small and dim;
 // drag (or arrow keys) to turn. space.js owns the chat, the model calls and the modals; this file only draws and reports clicks.
-function spWeb(root, { api, h, still, mind, wiring, step, reload }) {
+function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
   root.classList.add("sp-web");
   const cv = h("canvas", { class: "sw-cv", tabindex: "0", "aria-label": "The web of what it knows. Drag or use the arrow keys to turn. Click a labelled node for detail." }), g = cv.getContext("2d");
   const lamps = h("span", { class: "sw-lamps", "aria-hidden": "true" }, ...[[2, "S2"], [1, "S1"], [0, "S0"], [3, "V"]].map(([id, t]) => h("span", { "data-s": id }, h("i", {}), t)));
@@ -42,7 +42,8 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload }) {
     h("small", {}, "Look inside"), h("span", {}, stepBtn, h("button", { type: "button", onclick: () => { shut(); mind(); } }, "Mind"), h("button", { type: "button", onclick: () => { shut(); wiring(); } }, "Wiring")));
   const menuBtn = h("button", { type: "button", class: "sw-menubtn", "aria-label": "Controls", "aria-expanded": "false", onclick: () => { menu.hidden = !menu.hidden; menuBtn.setAttribute("aria-expanded", String(!menu.hidden)); } }, "⋯");
   const reportBtn = h("button", { type: "button", class: "sw-reportbtn", onclick: () => report() }, "Report");
-  root.append(cmds, scr); root.append(fx, cv, h("div", { class: "sw-top" }, who, modeChip, lamps, reportBtn, menuBtn), menu, bubble, note,
+  const steerBtn = h("button", { type: "button", class: "sw-reportbtn", title: "Steering: what pushes its thoughts, and how hard", onclick: () => steer?.() }, "Steer");
+  root.append(cmds, scr); root.append(fx, cv, h("div", { class: "sw-top" }, who, modeChip, lamps, steerBtn, reportBtn, menuBtn), menu, bubble, note,
     h("aside", { class: "sw-left" }, tower), h("aside", { class: "sw-right" }, status, steps, facts), hint);
   const nav = root.querySelector(".sp-top"); if (nav) { nav.append(h("a", { href: "#verse", class: "sp-home sw-verse" }, "Verse")); menu.append(h("small", {}, "Go to"), nav); nav.addEventListener("click", (e) => { if (e.target.closest("a, button")) shut(); }); } // Library, Notes and History join the other controls
   root.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest(".sw-menu, .sw-menubtn")) shut(); });
@@ -421,7 +422,6 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload }) {
       const lu = px[i] * .3 + px[i + 1] * .59 + px[i + 2] * .11, fl = pic ? Math.max(0, 70 - lu * G) : 0, rgb = [0, 1, 2].map((k) => Math.min(255, ((px[i + k] * G + 22 + fl * [.8, .85, 1.1][k]) / (pic ? 5 : 12) | 0) * (pic ? 5 : 12))), c = `rgb(${rgb})`, d = Math.sqrt(e / 24) * .55, sct = pic ? .75 : .9, u = (x - ox + (Math.random() - .5) * step * sct) / OR, v = (y - oy + (Math.random() - .5) * step * sct) / OR; // a little scatter, so it reads as a body of dots, not a printed screen
       const dc = (x2, y2) => { const j = (y2 * S + x2) * 4; return A(x2, y2) < 60 ? 999 : Math.abs(px[i] - px[j]) + Math.abs(px[i + 1] - px[j + 1]) + Math.abs(px[i + 2] - px[j + 2]); };
       let rim = e <= 2 || dc(x + step, y) > 70 || dc(x, y + step) > 70 ? 1 : 0; // the outline and where one part meets another (face plate, arms, legs)
-      if (!pic && !rim && (x + y) % 4) continue; // every rim dot, so the shape reads; half the inside, so it stays airy
       const head = pic && y < face.y + face.s * OR * .256 * 2.8; if (head) rim = 1; // the head stays solid and whole: a face you can see through is no face
       if (pic && !rim && (x + y) % 4) continue; // a picture keeps every line and edge, and half its insides: a ghost of it, not a print
       { const q = Math.hypot(x - face.x, y - face.y); if (q < fd) { fd = q; fz = -d; } } // how far its face stands out front, so the eyes turn with it
@@ -638,7 +638,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload }) {
       if (cloud.pic && v < nk + .08) { const w = Math.min(1, (nk + .08 - v) / .18), a = hd.a * w, du = u - nu, dv = v - nk, co = Math.cos(a), si = Math.sin(a); u = nu + du * co * (1 - Math.abs(hd.u) * w * .5) - dv * si + hd.u * w; v = nk + du * si + dv * co; } // the head turns on its neck; the body under it stays put
       return [u * sx + (sway + bod.l + workTilt) * hh * hh + rus * .012 * hh * Math.sin(v * 7 - tick * .07 + phs), 1.05 + (v - 1.05) * sy]; }; // the top moves most; a ripple runs up it like wind through leaves or breath through a chest
     const mo = cloud.from && tick - cloud.t0 < MORPH + 60 ? cloud.from.pts : null, mN = mo ? mo.length / cloud.pts.length : 0, mf = mo ? (tick - cloud.t0) / MORPH : 1; if (cloud.from && !mo) cloud.from = null;
-    if (cloud.pic) g.globalCompositeOperation = "source-over"; // a picture keeps its true colours: overlapping dots don't add up to white
+    g.globalCompositeOperation = "source-over"; // it keeps its true colours: added up, overlapping dots washed a chibi out to white
     const em2 = emo ? Math.sin(ep * Math.PI) * fo : 0;
     gait += ((still || emo ? 0 : Math.min(1, Math.hypot(bod.l, bod.s) * 4 + (ph === "go" || ph === "back" ? 1 : 0))) - gait) * .08;
     const lim = [0, 0, 0, 0, 0], tk = tick; if (!still && cloud.rig && !cloud.pic) { gph += .06 + .12 * gait; const st = Math.sin(gph); // the step's phase moves on steadily; its speed may change, its place never jumps // arms (1 left, 2 right) and legs (3, 4): positive swings outward
@@ -699,7 +699,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload }) {
       if (asm < 1.6 && N && !still) { const a = ease(asm * 1.4 - del * .4), src = proj[(i * 7919) % N]; if (src) { qx = src.x + (qx - src.x) * a; qy = src.y + (qy - src.y) * a; } } // born out of the mesh: each dot flies in from a node
       if (ej !== undefined) { eyeQ[ej] = [qx, qy]; return; } // an eye's anchor: where its cut-out goes
       const lit = (workE > .05 || ph === "work") && Math.sin(v * 5 - tick * .08 + phs * .2) > .6, eaten = eatC && i % 7 < trip.ate ? eatC[i % 7] : null; // a wave of the working colour runs through it; flecks of what it took in ride in it
-      g.globalAlpha = alpha * k * (rim ? 1 : Z < 0 ? (cloud.pic ? .82 + .18 * folE : .55 + .3 * folE) : cloud.pic ? .1 : .22) * (still || cloud.pic ? 1 : .85 + .15 * Math.sin(t * 1.5 + phs)); { const fs = lit ? tc : eaten || c; if (fs !== lastFs) { g.fillStyle = fs; lastFs = fs; } }
+      g.globalAlpha = alpha * k * (rim ? 1 : Z < 0 ? (cloud.pic ? .82 + .18 * folE : .8 + .2 * folE) : cloud.pic ? .1 : .22) * (still || cloud.pic ? 1 : .85 + .15 * Math.sin(t * 1.5 + phs)); { const fs = lit ? tc : eaten || c; if (fs !== lastFs) { g.fillStyle = fs; lastFs = fs; } }
       const d = (rim ? (cloud.pic ? 1.2 : 2.2) : Z < 0 ? (cloud.pic ? 1.15 : 1.6) : 1.1) * (.72 + .28 * Math.min(1, C[2])) * (1 + .3 * folE) * zg; g.fillRect(qx - d / 2, qy - d / 2, d, d); }); // following you, small: bigger, solider dots keep it crisp
     if (cloud.eyeImg && eyeQ.length === 6 && !mo && ballE < .05) cloud.eyeImg.forEach((E, j) => { const a0 = eyeQ[j * 3], ax = eyeQ[j * 3 + 1], ay = eyeQ[j * 3 + 2], BIG = 1.2, ux = [(ax[0] - a0[0]) / E.r * BIG, (ax[1] - a0[1]) / E.r * BIG], uy = [(a0[0] - ay[0]) / E.r * BIG, (a0[1] - ay[1]) / E.r * BIG];
       const pitch = 1.6 * Math.max(1, zg), st = pitch / Math.max(.2, Math.hypot(ux[0], ux[1])), dsz = 1.1 * Math.max(1, zg), L = lids[j], r = E.r, af = L.arch > 0 ? L.arch / Math.max(L.k, .001) : 0, A = alpha * k * (asm < 1.6 && !still ? cl(asm - .6) : 1); // picture pixels, sampled a screen dot apart

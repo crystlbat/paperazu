@@ -663,7 +663,7 @@ function drawConnection(body, s, said = "") {
       const fresh = ns || await api("/settings");
       body.replaceChildren(); drawConnection(body, fresh, msg); refreshChip();
     }),
-    said ? h("p", { class: "engine-note ok", role: "status" }, said) : null,
+    said ? h("p", { class: "engine-note ok", role: "status" }, said) : "", // not null: a bare append writes "null"
     h("h3", { class: "conn-now" }, "The engine in use"),
     h("div", { id: "conn-panel", class: "conn-panel", role: "group", "aria-label": "Connection status" }),
     row("Base URL", url, urlStatus),

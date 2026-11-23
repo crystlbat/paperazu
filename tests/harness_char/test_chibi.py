@@ -1,3 +1,5 @@
+import urllib.parse
+
 from harness_char import chibi
 
 CORTANA = ("Cortana is a fictional artificially intelligent character in the Halo video game series. "
@@ -180,3 +182,15 @@ def test_you_can_trace_round_its_figure_per_picture(monkeypatch, tmp_path):
         except ValueError:
             continue
         raise AssertionError(bad)
+
+
+def test_its_own_article_by_its_whole_name_comes_before_one_that_holds_it(monkeypatch):
+    hits = [{"title": "Minor Sherlock Holmes characters", "key": "Minor_Sherlock_Holmes_characters"}, {"title": "Sherlock Holmes", "key": "Sherlock_Holmes"}]
+    asked = []
+    def get(url):
+        if "rest.php" in url:
+            return {"pages": hits}
+        asked.append(urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["titles"][0])
+        return {"query": {"pages": {"1": {"extract": "Sherlock Holmes is a detective.", "thumbnail": {"source": "p.jpg"}}}}}
+    monkeypatch.setattr(chibi, "_get", get)
+    assert chibi._wiki("Sherlock Holmes")["url"].endswith("/Sherlock_Holmes") and asked == ["Sherlock Holmes"]  # the minor-characters page never read

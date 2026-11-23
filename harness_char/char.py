@@ -476,6 +476,73 @@ def _start() -> int:
     return row["id"] if row else 0
 
 
+# The steering panel's dials: how hard each vector pushes a reply, for this character. Each kind says its own range, so the panel draws
+# what it is given. Kept as the latest "Dials" sheet row, so a new character starts from the defaults.
+DIAL_KINDS = {"persona": ("Persona: its manner of speech", 0.0, 0.04), "facts": ("Harness facts, when asked about", 0.0, 0.06),
+              "world": ("Its world, in learning cycles", 0.0, 0.03), "direction": ("", -0.12, 0.12)}
+DIRECTION_EPS = 0.08  # a new direction's first push (steer.direction_concept): on Qwen3.5-4B under Sherlock's persona 0.08 brought the topic in
+# and kept his voice; 0.12 brought it in more and began to break
+
+
+def dials() -> dict[str, dict[str, Any]]:
+    """The panel's settings for this character: {id: {"eps": x}} plus {"label": words} for a direction ("dir-…"). {} = the defaults."""
+    con = db.connect()
+    row = con.execute("SELECT content FROM char_memories WHERE source = 'sheet' AND title = 'Dials' AND id > ? ORDER BY id DESC LIMIT 1", (_start(),)).fetchone()
+    con.close()
+    return json.loads(row["content"]) if row else {}
+
+
+def dial_eps(id_: str, default: float) -> float:
+    return float(dials().get(id_, {}).get("eps", default))
+
+
+def set_steer_dial(id_: str, eps: float | None = None, label: str = "", remove: bool = False) -> dict[str, Any]:
+    """Set one dial (clamped to its kind's range), add a direction with its words, or take a direction off. "world" is the cycles'
+    steer_eps setting; None there hands the strength back to the planner's own pick."""
+    kind = "direction" if id_.startswith("dir-") else id_
+    if kind not in DIAL_KINDS:
+        raise ValueError(f"no dial called {id_}")
+    lo, hi = DIAL_KINDS[kind][1:]
+    if kind == "world":
+        settings.update({"steer_eps": None if eps is None else round(min(hi, max(lo, float(eps))), 4)})
+        return steer_panel()
+    d = dials()
+    if remove or (eps is None and kind != "direction"):  # None: back to its default
+        d.pop(id_, None)
+    else:
+        d[id_] = {**d.get(id_, {}), "eps": round(min(hi, max(lo, float(eps if eps is not None else DIRECTION_EPS))), 4), **({"label": label} if label else {})}
+    add_memory("Dials", json.dumps(d), source="sheet")
+    return steer_panel()
+
+
+def steer_panel() -> dict[str, Any]:
+    """What the steering panel shows: the engine, whether it can steer, and every vector with its strength and range."""
+    from shared import steer as steering
+    s = settings.get_all()
+    model = s.chat_model or s.model_name
+    d = dials()
+    row = lambda id_, label, eps, kind, **kw: {"id": id_, "label": label, "eps": eps, "min": DIAL_KINDS[kind][1], "max": DIAL_KINDS[kind][2], "kind": kind, **kw}
+    out = [row("persona", DIAL_KINDS["persona"][0], dial_eps("persona", steering.PERSONA_EPS), "persona"),
+           row("facts", DIAL_KINDS["facts"][0], dial_eps("facts", steering.FACT_EPS), "facts"),
+           row("world", DIAL_KINDS["world"][0], s.steer_eps, "world", auto=s.steer_eps is None)]
+    out += [row(k, v.get("label", k), v["eps"], "direction") for k, v in d.items() if k.startswith("dir-")]
+    return {"model": model, "steerable": llm.is_steer(model), "vectors": out, "models": [m for m in llm.model_status(s).get("models", []) if llm.is_steer(m)]}
+
+
+def add_direction(words: str) -> dict[str, Any]:
+    """Fit a direction from your words on the chat engine (it loads first: one model in memory) and switch it on gently."""
+    from shared import steer as steering
+    words = " ".join((words or "").split())
+    if not words:
+        raise ValueError("say which way to steer it")
+    s = settings.get_all()
+    model = s.chat_model or s.model_name
+    if not llm.is_steer(model):
+        raise ValueError("steering needs an MLX engine: pick Steer (MLX) as the chat model in Settings")
+    llm.ensure(s, model)
+    return set_steer_dial(steering.direction_concept(words), DIRECTION_EPS, label=words[:80])
+
+
 ACT_DECAY = 0.5  # ACT-R's d: a mention's weight falls as its age (in rows, not seconds, so idle time does not erase it) to the -0.5
 
 
@@ -590,7 +657,7 @@ def _chat_since() -> list[Any]:
 
 # the lines the app says in its place (switching, sleeping, taking notes). shortcut: matched by their fixed words; mark app-said turns in the table if more appear
 OPEN_MAX = 3  # open questions before plan, goal and wonder stop making more: answer them first
-APP_SAID = re.compile(r"Tap Learn, or let me sleep|^Zzz|^Then I will sleep on it|^Noted\. From now on|^Here are some I found|^I'll go and find a picture of myself|^I wanted to find a new form|^Removed |^There was nothing to remove|^A wish: |^I got curious:|^Earlier you asked|^I.m too tired to take that on")  # with NOT_A_REPLY: lines the app wrote
+APP_SAID = re.compile(r"Tap Learn, or let me sleep|^Zzz|^Then I will sleep on it|^Noted\. From now on|^Here are some I found|^I'll go and find a picture of myself|^I wanted to find a new form|^Removed |^There was nothing to remove|^A wish: |^I got curious:|^Earlier you asked|^I.m too tired to take that on|^On it(?:, from this page)?\. Watch my screen|^I can't browse right now")  # with NOT_A_REPLY: lines the app wrote
 
 
 def sorter(limit: int = 1) -> dict[str, Any]:
@@ -1804,7 +1871,7 @@ def _fix(kind: str) -> str:
     return " " + a["text"]
 
 
-NOT_A_REPLY = ("I got curious:", "Earlier you asked", "Noted. From now on", "I can't reach the model", "A wish: ", "I'm too tired to take that on")  # lines the app wrote, not replies to judge
+NOT_A_REPLY = ("I got curious:", "Earlier you asked", "Noted. From now on", "I can't reach the model", "A wish: ", "I'm too tired to take that on", "On it", "I can't browse right now")  # lines the app wrote, not replies to judge
 OUT_OF_CHARACTER = re.compile(r"(?i)\b(?:LFM\d*|Liquid AI|Liquid Foundation|language model|AI model|as an AI|I am an AI|AI assistant|trained by|(?:text|images?|audio) (?:as )?inputs?|inputs? and produce)\b")
 
 
@@ -2000,6 +2067,52 @@ def learn_you(text: str) -> list[str]:
             con.execute("INSERT INTO char_memories (title, content, source) VALUES (?, ?, 'sheet')", (f"You: {k}", fact[:120]))
     con.close()
     return [f for _, f in got]
+
+
+ABOUT_HARNESS = re.compile(r"(?i)\b(?:harness|app|laptop|computer|machine|model|rebuil\w*|cycles?|steer\w*|planner|memor\w*|learn\w*|database|ram|cloud|where (?:are|do) you (?:live|run))\b")
+
+
+WEB_ASK = re.compile(r"(?i)\b(?:go (?:and )?(?:find|get|look|search|play|open)|find me|search (?:for|this|it)|look (?:for|up)|scroll|click|play|open|pull up|show me)\b")
+
+
+def browse_ask(text: str) -> dict[str, Any] | None:
+    """A web task said in chat starts a browse that goes by itself: while its browser is open (you browse together, so it carries on
+    from the page you are on), or when the message names a site. Else None, and the chat goes on as before."""
+    from harness_char import browse
+    if text.startswith("/") or not WEB_ASK.search(text):
+        return None
+    live = bool(browse.DRIVER.get("d") and browse.DRIVER["d"].alive())
+    if not live and "." not in browse.site_of(text):
+        return None
+    try:
+        run = browse.start(text, auto=True)
+    except (RuntimeError, ValueError) as e:
+        return {"said": f"I can't browse right now: {e}"}
+    return {"browse": run, "said": "On it, from this page. Watch my screen." if live else "On it. Watch my screen."}
+
+
+def _harness_line(text: str = "") -> str:
+    """What it knows of the app it lives in, the way Undertale's skeletons know about saves: one quiet sentence, and the details, read
+    from the real rows, only when the message is about them (said every turn, they leaked into replies about anything)."""
+    quiet = "You live inside an app on this laptop; speak of it only when asked."
+    if not ABOUT_HARNESS.search(text):
+        return quiet
+    con = db.connect()
+    born = con.execute("SELECT created_at FROM char_memories WHERE source = 'sheet' AND title LIKE 'Resting: char %' ORDER BY id DESC LIMIT 1").fetchone()
+    cyc = con.execute("SELECT title FROM char_memories WHERE title LIKE 'Cycle: %' AND id > ? ORDER BY id DESC LIMIT 1", (_start(),)).fetchone()
+    st = con.execute("SELECT content FROM char_memories WHERE title = 'Steer' AND id > ? ORDER BY id DESC LIMIT 1", (_start(),)).fetchone()
+    con.close()
+    s = settings.get_all()
+    out = [quiet, f"Your words come from the model {s.chat_model or s.model_name}."]
+    if born:
+        out.append(f"You were rebuilt here on {born['created_at'][:10]}; anything before that is gone from your memory.")
+    # what has not happened is said too: left out, it made up "precisely three iterations" (the self-report test)
+    out.append(f"While you rest, a planner runs learning cycles on you; the last was {cyc['title'].removeprefix('Cycle: ')}." if cyc else
+               "No learning cycle has run on you yet.")
+    v = json.loads(st["content"]) if st else {}
+    out.append(f"Those cycles are steered: a vector nudges your thoughts toward your world at strength {v['eps']}." if v.get("eps") else
+               "Nothing steers your cycles yet.")
+    return " ".join(out)
 
 
 def _you_line() -> str:
@@ -3292,6 +3405,8 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
         if adapted.get("event"):
             extra_events.append(adapted["event"])
         direct = adapted.get("said")  # a voice change has nothing to say for it: the reply itself, in the new voice, shows it
+    if direct is None and not become_match and not rules and outfit is None and (web := browse_ask(text)):  # "go find me the song": it browses, from where you are
+        adapted, direct = web, web["said"]
 
     # 4. The character's own moods
     _, moods = update_coupled_system(text)
@@ -3312,7 +3427,7 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
 
     # 4. Check for autonomous research job
     spawned_job = None
-    research_match = None if varish else RESEARCH_PATTERN.search(text)
+    research_match = None if varish or (adapted or {}).get("browse") else RESEARCH_PATTERN.search(text)
     if research_match and tired() and direct is None:  # it says no when it has nothing left, as Pino does
         direct, research_match = "I'm too tired to take that on right now. Let me rest a while, then ask me again.", None
     if research_match:
@@ -3342,7 +3457,7 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
                           + "\n".join(f"- {r['title'].removeprefix('Reflection: ')}: {r['content']}" for r in mem_rows))
 
     # 6. Build prompt with persona, active variables, and memory
-    system_directives = [profile["persona"], _you_line(), *[x for x in [_feel_line()] if x]]
+    system_directives = [profile["persona"], _you_line(), _harness_line(text), *[x for x in [_feel_line()] if x]]
     counts = [v for v in variables() if v["kind"] == "count" and v["name"] != "proactivity"]
     if counts:  # the real numbers, so the model does not count by itself or copy an old count
         system_directives.append("Variables the app keeps (real values, already updated for this message): "
@@ -3352,9 +3467,12 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
         system_directives.append("No variable was made this turn; never say you created, added or set up one.")
     for f in fired:
         system_directives.append(f"Behavioral steering from rule '{f['name']}': Begin your response with: '{f['say']}'")
-    if tone := _tone():  # the tone section: your direction, then whatever the tune step found works better
+    from shared import steer as steering
+    tone = _tone()
+    burned = llm.is_steer(s.chat_model or s.model_name) and not direct and dial_eps("persona", 1) > 0  # on the steer engine the manner rides a persona vector, not prompt lines
+    if tone and not burned:  # the tone section: your direction, then whatever the tune step found works better
         system_directives.append(tone)
-    system_directives += _signal_lines()  # frustration or a slipping voice, said plainly while past its mark
+    system_directives += [x for x in _signal_lines() if not (burned and x.startswith("Your recent replies slipped"))]  # frustration or a slipping voice, said plainly while past its mark
     if told := _standing_line():  # what you said after its mistakes: the newest word for word, the older folded, none dropped
         system_directives.append(told)
     if (k := dial()) != 1.0:  # your curiosity dial shows in how it talks, not only in how much it learns
@@ -3393,6 +3511,23 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
             s = s.model_copy(update={"model_name": s.chat_model})
         except Exception as e:  # noqa: BLE001 — the loaded model still answers
             _engine("model", "failed", f"could not swap in {s.chat_model}: {e}")
+    fact = steering.fact_for(text) if llm.is_steer(s.model_name) and not direct else ""
+    if fact:  # a harness fact this message asks about: its vector burns it in, and its one sentence goes in too, only now, because
+        steering.ON[fact] = dial_eps("facts", steering.FACT_EPS)  # under a persona the vector alone said "8 GB", then "1 GB" (the self-report test)
+        messages[0] = {**messages[0], "content": f"{messages[0]['content']}\n{dict(steering.fact_concepts(False))[fact]['fact']}"}
+    try:
+        persona = steering.persona_concept("\n".join(x for x in (profile["persona"], tone) if x), f"You are {profile['name']}.") if burned and llm.is_steer(s.model_name) else ""
+    except Exception as e:  # noqa: BLE001 — a failed fit leaves the reply unsteered, not unanswered
+        persona = ""
+        _engine("reply", "failed", f"persona vector: {e}"[:80])
+    if persona:  # slowly: a new persona vector starts faint and rises a step a reply to its full push, so the voice drifts in, not jumps
+        con = db.connect()
+        n = con.execute("SELECT COUNT(*) FROM char_memories WHERE source = 'sheet' AND title = ?", (f"Push: {persona}",)).fetchone()[0]
+        con.close()
+        steering.ON[persona] = round(min(dial_eps("persona", steering.PERSONA_EPS), steering.PERSONA_STEP * (n + 1)), 4)
+        add_memory(f"Push: {persona}", str(steering.ON[persona]), source="sheet")
+    turned = {k: v["eps"] for k, v in dials().items() if k.startswith("dir-") and v.get("eps")} if llm.is_steer(s.model_name) and not direct else {}
+    steering.ON.update(turned)  # the directions you turned on in the steering panel
     try:
         raw_reply = direct or jobs.complete(s, messages, max_tokens=250).strip()
         if not direct: _log("reply", messages, raw_reply)
@@ -3410,6 +3545,11 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
     except Exception as e:
         raw_reply = direct = f"I can't reach the model right now, so I can't chat. Your variables still count. ({e})"
         _engine("reply", "failed", f"model unreachable: {e}")
+    finally:
+        steering.ON.pop(fact, None)
+        steering.ON.pop(persona, None)
+        for k in turned:
+            steering.ON.pop(k, None)
 
     # Extract learn options if present
     suggested_questions = []

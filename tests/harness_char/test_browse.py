@@ -452,3 +452,66 @@ def test_play_with_a_song_title_means_click_it_then_play():
     plan, rejected = browse.validate([{"name": "open", "arg": "youtube.com"}, {"name": "play", "arg": "Des Rocs - Used to the Darkness"}, {"name": "play", "arg": "the video"}])
     assert [(p["name"], p["arg"]) for p in plan] == [("open", "https://youtube.com"), ("click", "Des Rocs - Used to the Darkness"), ("play", ""),
                                                      ("play", "the video"), ("opinion", "")] and not rejected
+
+
+class TogetherPage(Page):
+    """The fake page, with what you do on its screen: a click at a point opens the link there, keys type into its search box."""
+    def __init__(self) -> None:
+        super().__init__()
+        page = self
+        self.mouse = type("M", (), {"wheel": lambda *a: None, "click": lambda s, x, y: page.goto(page.here()["links"][-1][1])})()
+        self.keyboard = type("K", (), {"type": lambda s, t, **k: setattr(page, "typed", t), "press": lambda s, key: Loc(page, "input").press(key)})()
+
+    def evaluate(self, script: str, arg: Any = None) -> Any:
+        return self.here()["links"][-1][0] if script == browse.AT_POINT else super().evaluate(script)
+
+
+def test_you_browse_together_and_it_carries_on_from_your_page(monkeypatch):
+    calls = _model(monkeypatch, "Intent: I'll play it from here.\nclick the first video\nplay\nopinion")
+    with pytest.raises(RuntimeError, match="not open"):
+        browse.yours("click", 0.5, 0.5)
+    d = browse.launch()
+    d.page = TogetherPage()
+    d.page.goto("https://www.youtube.com/")
+    browse.RUN.update(url=d.page.url, title="YouTube")
+    r = client.post("/char/browse", json={"action": "you", "kind": "type", "text": "lofi song\n"}).json()
+    assert r["url"].startswith("https://www.youtube.com/results") and r["yours"] == ["typed 'lofi song' and pressed Enter on lofi song - YouTube"]
+    assert client.post("/char/browse", json={"action": "you", "kind": "click", "x": 2, "y": 0}).status_code == 422  # not a point on the page
+    r = char.say("now go find me the song")  # said in chat, while its browser is open: it browses, from where you are
+    assert r["browse"] and "from this page" in r["reply"]
+    r = _wait()
+    plan_ask = next(m[-1]["content"] for m in calls if "about to use a web browser" in m[0]["content"])
+    assert "already open at lofi song - YouTube" in plan_ask and "the person typed 'lofi song'" in plan_ask  # it knows the page and how you got there
+    assert r["plan_text"].startswith("click the first video") and not r["rejected"]  # no open first: the page you left it on counts
+    r = _run()
+    assert r["status"] == "done" and r["url"] == "https://www.youtube.com/watch", r
+
+
+def test_a_web_word_in_chat_only_browses_with_a_browser_open_or_a_site_named(monkeypatch, ):
+    started = []
+    monkeypatch.setattr(browse, "start", lambda task, auto=False, plan="": started.append(task) or {"task": task})
+    assert char.browse_ask("please open up about your past") is None and char.browse_ask("/browse play x") is None
+    assert char.browse_ask("go find me a song on youtube.com")["browse"] == {"task": "go find me a song on youtube.com"}
+    assert started == ["go find me a song on youtube.com"]
+
+
+def test_a_still_page_shows_on_the_live_screen():
+    d = browse.launch()
+    d.n, d.frame = 1, b"JPEG"
+    first = next(browse.frames())
+    assert first == b"--frame\r\nContent-Type: image/jpeg\r\n\r\nJPEG\r\n--frame\r\n"  # closed by the next boundary at once: a browser shows it without waiting for a second frame
+
+
+def test_failures_read_plainly_and_the_page_takes_the_panels_shape(monkeypatch):
+    assert browse._plain(RuntimeError("Locator.click: Timeout 6000ms exceeded.")).startswith("it took too long")
+    assert browse._plain(RuntimeError("Page.goto: net::ERR_NAME_NOT_RESOLVED")) == "the browser could not do it: net::ERR_NAME_NOT_RESOLVED"
+    d = browse.launch()
+    sizes = []
+    d.page.set_viewport_size = lambda s: sizes.append(s)
+    monkeypatch.setattr(browse, "H", 800)
+    client.post("/char/browse", json={"action": "fit", "w": 1600, "h": 1200})
+    assert sizes == [{"width": 1280, "height": 960}] and browse.H == 960  # the panel's 4:3, at its width
+
+
+def test_its_browse_acknowledgement_is_the_apps_line_not_a_reply_to_review():
+    assert "On it, from this page. Watch my screen.".startswith(char.NOT_A_REPLY) and char.APP_SAID.search("On it. Watch my screen.")

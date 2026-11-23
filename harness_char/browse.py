@@ -87,7 +87,7 @@ class Driver:
             cdp.send("Page.screencastFrameAck", {"sessionId": e["sessionId"]})
 
         cdp.on("Page.screencastFrame", frame)
-        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": W, "maxHeight": H})
+        cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": W, "maxHeight": 1600})  # 1600: fit() can make the page taller than H was
 
     def _loop(self, ready: threading.Event) -> None:
         try:
@@ -153,8 +153,8 @@ def frames() -> Iterator[bytes]:
     d, n, t0 = DRIVER.get("d"), -1, time.time()
     while d and d.alive() and time.time() - t0 < 3600:
         if d.n != n and d.frame:
+            yield (b"--frame\r\n" if n == -1 else b"") + b"Content-Type: image/jpeg\r\n\r\n" + d.frame + b"\r\n--frame\r\n"  # the boundary right after: a browser shows a frame only once the next boundary comes, so a still page never showed
             n = d.n
-            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + d.frame + b"\r\n"
         time.sleep(0.04)
 
 
@@ -365,13 +365,15 @@ def _plan(task: str, note: str = "") -> tuple[str, list[dict[str, str]], list[di
                                           f"will open, what you will do there and why. Then at most {MAX_STEPS} commands, one per line: the command name, a space, "
                                           "then its argument. End with opinion. No other text." + char._fix("browse")},
             {"role": "user", "content": f"Task: {task}\n\nCommands:\n{cat}" + (f"\n\nThe person steers you: {note}" if note else "") +
+                                        (f"\n\nYou are browsing together: the page is already open at {RUN.get('title') or ''} ({RUN['url']}). Carry on from here: "
+                                         "do not open another page unless the task needs one." + (f" What the person did so far:\n{_did()}" if RUN.get("yours") else "") if RUN.get("url") else "") +
                                         ("".join(f"\n\nYour recipe for {r['site']} (it worked {r['worked']} times; follow it, filling in the <...>):\n{r['steps']}" for r in recipes_for(task)[:3])) +
                                         ("\n\nWhat went wrong before (do not repeat it):\n" + "\n".join(f"- {x}" for x in lessons()) if lessons() else "")}]
     said = _complete(msgs, 220, "plan")
     intent = next((m[1].strip() for m in re.finditer(r"(?im)^\W*intent\W+(.+)$", said)), "")
     from harness_char import harness  # harness imports char; parse is the same lenient reader the cycle uses
     cmds, bad = harness.parse("\n".join(ln for ln in said.splitlines() if not re.match(r"(?i)^\W*intent\b", ln)))
-    plan, rejected = validate([{"name": c["name"], "arg": c["arg"]} for c in cmds])
+    plan, rejected = validate([{"name": c["name"], "arg": c["arg"]} for c in cmds], need_page=not RUN.get("url"))
     return intent or f"I'll look into: {task}", plan, rejected + [{"cmd": b, "why": "could not read it as a command"} for b in bad]
 
 
@@ -440,13 +442,87 @@ def _judge(picture: str, who: str) -> tuple[str, str]:
     return (m[1] if m else "no"), seen
 
 
+def _plain(e: Exception) -> str:
+    """A browser error in words a person reads: the timeout is the common one; Playwright's names stay out."""
+    s = str(e)
+    if "Timeout" in s:
+        return "it took too long, so it gave up (it may be hidden, or an ad was in the way)"
+    return "the browser could not do it: " + re.sub(r"^\w+\.\w+:\s*", "", s.splitlines()[0])[:120]
+
+
+def fit(w: float, h: float) -> dict[str, Any]:
+    """Its browser takes the shape of the panel it is shown in, so the page fills it: the width stays W, the height follows."""
+    global H
+    d = DRIVER.get("d")
+    if not d or not d.alive() or w <= 0 or h <= 0:
+        return status()
+    H = max(480, min(1600, round(W * h / w)))  # shortcut: a new tab opens at this size only once fitted again; refit on its next show
+    d.call(lambda p: p.set_viewport_size({"width": W, "height": H}))
+    return status()
+
+
+def _did() -> str:
+    """What it did, and what you did on its screen beside it: you browse together, so its next steps and its opinion know both."""
+    return "\n".join([f"- {s['cmd']}: {s['status']}, {s['detail']}" for s in RUN.get("steps", []) if s["status"] in ("ok", "failed")]
+                     + [f"- the person {y}" for y in RUN.get("yours", [])])
+
+
+AT_POINT = "([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.getAttribute('aria-label') || e.placeholder || e.innerText || e.alt || e.title || (e.tagName === 'INPUT' ? 'a text box' : e.tagName.toLowerCase())).trim().split('\\n')[0].slice(0, 60) : ''; }"
+
+
+def yours(kind: str, x: float = 0.0, y: float = 0.0, text: str = "") -> dict[str, Any]:
+    """You, on its screen: a click (x, y as fractions of the page), a scroll (y in pixels) or typing (a line ending in Enter if text
+    ends with a newline), sent through the browser it uses, between its own steps. What you did goes in its record of the browse."""
+    d = DRIVER.get("d")
+    if not d or not d.alive():
+        raise RuntimeError("Its browser is not open: start a /browse first.")
+    if kind == "click":
+        if not (0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("A click needs x and y as fractions of the page, 0 to 1.")
+        def do(p: Any) -> str:
+            what = p.evaluate(AT_POINT, [x * W, y * H])
+            p.mouse.click(x * W, y * H)
+            _settle(p)
+            return f"clicked {what!r}" if what else "clicked the page"
+    elif kind == "scroll":
+        dy = max(-3000, min(3000, int(y)))
+        def do(p: Any) -> str:
+            p.mouse.wheel(0, dy)
+            p.wait_for_timeout(300)
+            return f"scrolled {'down' if dy > 0 else 'up'}"
+    elif kind == "type":
+        words, enter = text.rstrip("\n")[:300], text.endswith("\n")
+        if not words and not enter:
+            raise ValueError("Nothing to type.")
+        def do(p: Any) -> str:
+            p.keyboard.type(words, delay=20)
+            if enter:
+                p.keyboard.press("Enter")
+                _settle(p)
+            return f"typed {words!r}" + (" and pressed Enter" if enter else "")
+    else:
+        raise ValueError(f"no move called {kind}: click, scroll or type")
+    did = d.call(do)
+    RUN.update(d.call(_where))
+    RUN.setdefault("yours", []).append(f"{did} on {RUN.get('title') or RUN.get('url')}"[:200])
+    return status()
+
+
+def ask() -> dict[str, Any]:
+    """Its take on the page you browsed to together: it reads what shows and tells you what it thinks, as a short browse of its own."""
+    if not RUN.get("url"):
+        raise RuntimeError("There is no page open to ask about.")
+    return start(f"Look at this page with me and tell me what you think of it: {RUN.get('title') or RUN['url']}", auto=True, plan="scroll\nopinion")
+
+
 def _opinion(task: str, read: list[dict[str, str]]) -> str:
     who = char.get_profile()["name"]
-    did = "\n".join(f"- {s['cmd']}: {s['status']}, {s['detail']}" for s in RUN["steps"] if s["status"] in ("ok", "failed"))
+    did = _did()
     if why := undone():
         did += f"\n- the task is NOT done: {why}"
     msgs = [{"role": "system", "content": f"You are {who}. Tell the person, in three or four sentences in your own voice, what you did and what you think, "
-                                          "from what happened only. If it did not work, say so." + char._fix("browse")},
+                                          "from what happened only. If it did not work, say so. Lines that start 'the person' are what they did on your screen: "
+                                          "say 'you' for those, never 'I'." + char._fix("browse")},
             {"role": "user", "content": f"Task: {task}\n\nWhat you did:\n{did}\n\nWhat you read:\n" +
                                         ("\n".join(f"- {r['page']}: {r['thought']}\n  ({r['text'][:400]})" for r in read) or "- nothing")}]
     return _complete(msgs, 220, "opinion")
@@ -609,7 +685,7 @@ def _step(i: int, p: dict[str, str], read: list[dict[str, str]], d: Any) -> None
     except RuntimeError as e:
         if str(e).startswith("I can't reach the model"):
             raise
-        _set_step(i, status="failed", detail=f"the browser could not do it: {e}")
+        _set_step(i, status="failed", detail=_plain(e))
 
 
 # when is the task done? (words in the task, what must have happened, what to tell the planner if it has not). A new kind of task is a line here.
@@ -640,7 +716,7 @@ def _next_steps(read: list[dict[str, str]]) -> list[dict[str, str]]:
     items = d.call(lambda pg: pg.evaluate(CLICKABLES)) or []
     who = char.get_profile()["name"]
     cat = "\n".join(f"- {k}{' <' + a + '>' if a else ''}: {t}" for k, (a, t) in COMMANDS.items() if k != "opinion")
-    did = "\n".join(f"- {s['cmd']}: {s['status']}, {s['detail']}" for s in RUN["steps"] if s["status"] in ("ok", "failed"))
+    did = _did()
     msgs = [{"role": "system", "content": f"You are {who}, using a web browser. Your plan ran out, but the task is not done: {why}. Write the next commands, "
                                           f"at most {MORE_STEPS}, one per line: the command name, a space, then its argument. No other text." + char._fix("browse")},
             {"role": "user", "content": f"Task: {RUN['task']}\n\nWhat you did:\n{did}\n\nYou are on: {RUN.get('title', '')} ({RUN['url']})\n"
@@ -702,7 +778,7 @@ def _given(text: str) -> tuple[str, list[dict[str, str]], list[dict[str, str]]]:
     """A plan handed over whole (the adapt step knows its steps): checked like any other, with no planner call."""
     from harness_char import harness
     cmds, bad = harness.parse(text)
-    plan, rejected = validate([{"name": c["name"], "arg": c["arg"]} for c in cmds])
+    plan, rejected = validate([{"name": c["name"], "arg": c["arg"]} for c in cmds], need_page=not RUN.get("url"))  # a page already open counts
     return f"I'll {RUN['task'][0].lower()}{RUN['task'][1:]}", plan, rejected + [{"cmd": b, "why": "could not read it as a command"} for b in bad]
 
 
@@ -751,10 +827,10 @@ def start(task: str, auto: bool = False, plan: str = "") -> dict[str, Any]:
         if why := _model_free():
             raise RuntimeError(why)
         _stop.clear()
-        keep = {k: RUN[k] for k in ("url", "title") if k in RUN and DRIVER.get("d") and DRIVER["d"].alive()}  # the browser stays where it was
+        keep = {k: RUN[k] for k in ("url", "title", "yours") if k in RUN and DRIVER.get("d") and DRIVER["d"].alive()}  # the browser stays where it was, and what you did there
         RUN.clear()
         RUN.update({"task": task, "status": "planning", "intent": "", "plan": [], "plan_text": "", "rejected": [], "steps": [], "url": "", "title": "",
-                    "chunks": None, "done": [], "opinion": "", "grounding": None, "error": "", "note": None, "auto": auto, "form": None} | keep)
+                    "chunks": None, "done": [], "yours": [], "opinion": "", "grounding": None, "error": "", "note": None, "auto": auto, "form": None} | keep)
         _go(_planner, "", plan) if plan else _go(_planner)
     return status()
 

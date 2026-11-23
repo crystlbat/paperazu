@@ -46,7 +46,7 @@ async function renderSpace(base = "/space") {
   const el = (tag, a, p = svg) => { const e = document.createElementNS(SP_NS, tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); p.append(e); return e; };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const web = base === "/char" && window.spWeb ? spWeb(root, { api, h, still, mind: () => openMind(), wiring: () => openSystems(), step: () => learnOne(true), reload: async () => { try { apply(await api(base)); paint?.(); } catch { /* the next reply refreshes it */ } } }) : null; // /char is drawn by web3d.js; this file keeps the chat, the model calls and the dialogs
+  const web = base === "/char" && window.spWeb ? spWeb(root, { api, h, still, mind: () => openMind(), wiring: () => openSystems(), steer: () => openVectors(), step: () => learnOne(true), reload: async () => { try { apply(await api(base)); paint?.(); } catch { /* the next reply refreshes it */ } } }) : null; // /char is drawn by web3d.js; this file keeps the chat, the model calls and the dialogs
   // every /command on /char, in one place: the submit handler runs them and typing "/" shows them (Dot becomes the list)
   const setMode = async (m) => { try { await api("/char/wiring", { method: "POST", body: JSON.stringify({ mode: m }) }); } catch { return; } web?.refresh(); };
   const COMMANDS = [
@@ -55,6 +55,7 @@ async function renderSpace(base = "/space") {
     { name: "/scene", also: ["/back", "/hide-report"], does: "Back to the 3D scene from the report.", run: () => web.report(false) },
     { name: "/step", does: "Run one learning step now. The Verifier picks which engine runs; watch its row light up.", run: () => learnOne(true) },
     { name: "/recipes", also: ["/how-to"], does: "Its browsing recipes: how it does things on each site. Read them, change them, or teach it one.", run: () => openRecipes() },
+    { name: "/tag-browse", also: ["/together"], args: true, does: "Browse together, full screen: its browser on the left 4/5, where you click, scroll and type with it; its steps, thoughts and your chat on the right. Add a site or a task, like /tag-browse youtube.com. ✕ ends it.", run: (arg) => tagBrowse(arg) },
     { name: "/browse", also: ["/web"], args: true, does: "Give it a web task, like /browse open wikipedia and check about jarvis. It plans, you steer, then it browses on a screen and tells you what it thinks.", run: (arg) => openBrowse(arg) },
     { name: "/rehearse", also: ["/rehearsal"], args: true, does: "Test whether its personality is learned: fixed questions, graded trait by trait. Add a model name, like /rehearse my-tuned-model, to compare that model with no persona prompt.", run: (arg) => rehearse(arg) },
     { name: "/mind", does: "Open its memory: every note, question and the prompts it last sent the model.", run: () => openMind() },
@@ -65,7 +66,8 @@ async function renderSpace(base = "/space") {
     { name: "/curious", does: "Mode curious: it learns by itself while you are idle.", run: () => setMode("curious") },
     { name: "/proactive", does: "Mode proactive: it learns, and tells you what it found.", run: () => setMode("proactive") },
     { name: "/learn", also: ["/learn-more"], does: "Turn learn mode on or off.", run: () => toggleLearnMode() },
-    { name: "/steer", also: ["/steer-mode"], does: "Open the steer studio.", run: () => openSteerStudio() },
+    { name: "/steer", also: ["/steer-mode"], does: base === "/char" ? "Open steering: what pushes its thoughts, and how hard." : "Open the steer studio.", run: () => base === "/char" ? openVectors() : openSteerStudio() },
+    { name: "/rules", does: "Teach it a word rule: when I say X, it does Y.", run: () => openSteerStudio() },
     { name: "/verse", does: "Go to the verse: every persona around the model.", run: () => { location.hash = "#verse"; } },
     { name: "/follow-me", also: ["/follow"], does: "It gathers its mind up, swallows the chat box and follows your cursor with a new one.", run: () => web?.follow(true) },
     { name: "/sit", also: ["/sit-down"], does: "It sits down for a bit.", run: () => web?.emote("sit") },
@@ -956,6 +958,7 @@ async function renderSpace(base = "/space") {
     root.removeAttribute("aria-busy"); input.focus();
     if (base === "/char" && ++said % 4 === 0 && !(r.events || []).some((e) => e.sleep)) learnOne(); // awake, it still learns: one small step every few turns
     if ((r.events || []).some((e) => e.sleep)) { await wait(1200); sleep(); reflect(); } // only a rule's sleep reflects; "shut down" and a reload do not
+    return r;
   }
 
   let said = 0;
@@ -1129,6 +1132,30 @@ async function renderSpace(base = "/space") {
   // /browse: a web task. It plans, you steer the plan, then its dots build a screen and a small Dot travels the page on it:
   // to the address bar to type, onto a link to click, along the lines it reads. The server runs ahead; the show plays each step in order
   let browsing = null;
+  // /tag-browse: the browse screen takes the whole window, 4:1, and stays up between browses until you close it
+  let wideMode = false, sideLog = null, sideIn = null;
+  function sideChat() {
+    if (sideLog) return [sideLog, sideIn];
+    sideLog = h("div", { class: "sp-b-chatlog", "aria-live": "polite" });
+    sideIn = h("input", { type: "text", class: "sp-b-note", placeholder: "Talk to it: go find me the song…", "aria-label": "Talk to it while you browse" });
+    sideIn.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter" || !sideIn.value.trim()) return;
+      const text = sideIn.value.trim(); sideIn.value = "";
+      sideLog.append(h("p", { class: "sp-b-you" }, text)); sideLog.scrollTop = sideLog.scrollHeight;
+      const r = await send(text);
+      sideLog.append(h("p", {}, r?.reply || "…")); sideLog.scrollTop = sideLog.scrollHeight;
+    });
+    return [sideLog, sideIn];
+  }
+  async function tagBrowse(arg) {
+    wideMode = true;
+    let r; try { r = await api("/char/browse"); } catch { return; }
+    const site = arg && /^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(arg) ? arg : "";
+    if (!r.live || site) { const url = site || "duckduckgo.com"; r = await api("/char/browse", { method: "POST", body: JSON.stringify({ action: "start", task: `open ${url}`, auto: true, plan: `open ${url}` }) }).catch((e) => ({ error: e.body?.detail })); }
+    else if (arg) r = await api("/char/browse", { method: "POST", body: JSON.stringify({ action: "start", task: arg, auto: true }) }).catch((e) => ({ error: e.body?.detail }));
+    if (r.error && !r.task) { wideMode = false; return web?.say({ text: r.error, events: [] }); }
+    browsing?.close(); browsing = browseView(r);
+  }
   async function openBrowse(task) {
     task = (task || "").trim();
     if (!task) { if (browsing) return browsing.show(); return web?.say({ text: "Give me a web task, like: /browse go to youtube and play a song you like.", events: [] }); }
@@ -1179,17 +1206,46 @@ async function renderSpace(base = "/space") {
     const stopBtn = h("button", { type: "button", class: "sp-b-stop", onclick: () => act("stop") }, "Stop");
     const bookBtn = h("button", { type: "button", class: "sp-b-off", title: "How it knows to do things on each site", onclick: () => openRecipes() }, "Recipes");
     const offBtn = h("button", { type: "button", class: "sp-b-off", hidden: "", title: "Close its browser (stops any song playing)", onclick: () => act("close") }, "Close browser");
+    const yourKeys = h("input", { type: "text", class: "sp-b-note", placeholder: "Type into its page, Enter to send", "aria-label": "Type on its page" });
+    yourKeys.addEventListener("keydown", (e) => { if (e.key === "Enter" && yourKeys.value) { act("you", { kind: "type", text: yourKeys.value + "\n" }); yourKeys.value = ""; } });
+    const askBtn = h("button", { type: "button", onclick: async () => {
+      try { const r = await api("/char/browse", { method: "POST", body: JSON.stringify({ action: "ask" }) }); browsing?.close(); browsing = browseView(r); browsing.show(); }
+      catch (e) { statusEl.textContent = e.body?.detail || "That didn't work."; } } }, "What do you think?");
+    const together = h("div", { class: "sp-b-row", hidden: "" }, yourKeys, askBtn);
     const el = h("div", { class: "sp-b", "data-phase": "plan" },
       h("header", { class: "sp-b-head" }, h("span", { class: "sp-b-lights", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {})), h("span", { class: "sp-b-bar" }, addr), statusEl, stopBtn, bookBtn, offBtn,
-        h("button", { type: "button", class: "sp-b-close", title: "Hide the screen. A browse that is running keeps going; /browse shows it again.", "aria-label": "Hide", onclick: () => hide() }, "✕")),
+        h("button", { type: "button", class: "sp-b-close", title: "Hide the screen. A browse that is running keeps going; /browse shows it again.", "aria-label": "Hide", onclick: () => { if (el.classList.contains("sp-b--wide")) wideMode = false; hide(); } }, "✕")),
       h("p", { class: "sp-b-task" }, h("small", {}, "You asked "), r0.task), intent, steer,
-      h("div", { class: "sp-b-body" }, live, feed), end, bdot);
+      h("div", { class: "sp-b-body" }, live, feed), together, end, bdot);
     const seen = [], queue = []; let pos = [60, 60], polling = false, playing = false, gone = false, sweep = null, plan = "", typing = false, isLive = false;
-    const show = () => { web?.screen(el); if (!polling) poll(); if (isLive) stream(true); };
-    const hide = () => { stream(false); web?.screen(null); };
+    const wide = wideMode;
+    let fitNow = () => {};
+    if (wide) { // 4:1: its browser alone on the left; a column on the right: what it is doing on top, your chat docked at the bottom
+      el.classList.add("sp-b--wide");
+      const taskP = el.querySelector(".sp-b-task"), [chatLog, chatIn] = sideChat();
+      const lbl = (t) => h("p", { class: "sp-b-sec" }, t);
+      el.append(h("aside", { class: "sp-b-side" },
+        h("div", { class: "sp-b-top" }, taskP, intent, steer),
+        h("div", { class: "sp-b-mid" }, lbl("Steps"), feed, end),
+        h("div", { class: "sp-b-dock" }, lbl("Chat"), chatLog, chatIn, lbl("On its page"), together)));
+      fitNow = () => { const r = live.getBoundingClientRect(); if (el.isConnected && r.width > 50) api("/char/browse", { method: "POST", body: JSON.stringify({ action: "fit", w: r.width, h: r.height }) }).catch(() => {}); };
+      let fitT; addEventListener("resize", () => { clearTimeout(fitT); fitT = setTimeout(fitNow, 300); }); // its page keeps the panel's shape
+    }
+    const show = () => { if (wide) { if (!el.isConnected) document.body.append(el); setTimeout(fitNow, 60); } else web?.screen(el); if (!polling) poll(); if (isLive) stream(true); };
+    const hide = () => { stream(false); if (wide) { el.remove(); } else web?.screen(null); };
     const close = () => { gone = true; hide(); };
-    const stream = (on) => { if (on && isLive) { if (!img.src.includes("/live")) img.src = `/char/browse/live?t=${Date.now()}`; img.hidden = false; hush.hidden = true; } else { img.removeAttribute("src"); img.hidden = true; hush.hidden = false; } };
-    img.addEventListener("error", () => { img.removeAttribute("src"); if (isLive && !gone) setTimeout(() => stream(true), 1500); }); // the stream dropped: pick it up again
+    // its screen: one JPEG at a time, the next asked for once this one is drawn (an MJPEG stream stayed blank in the app's own browser)
+    let streaming = false;
+    const next = () => { if (streaming) img.src = `/char/browse/frame?t=${Date.now()}`; };
+    const stream = (on) => { if (on && isLive) { if (!streaming) { streaming = true; next(); } img.hidden = false; hush.hidden = true; } else { streaming = false; img.removeAttribute("src"); img.hidden = true; hush.hidden = false; } };
+    img.addEventListener("load", () => setTimeout(next, 250));
+    img.addEventListener("error", () => { if (streaming && isLive && !gone) setTimeout(next, 1500); }); // no frame yet, or the browser closed: try again
+    // browsing together: your clicks and scrolls on its screen go to its browser, between its own steps, and it knows you made them
+    img.title = "Click or scroll here: you browse together";
+    img.addEventListener("click", (e) => act("you", { kind: "click", x: e.offsetX / img.clientWidth, y: e.offsetY / img.clientHeight }));
+    let wheel = 0, wheelT = null;
+    img.addEventListener("wheel", (e) => { e.preventDefault(); wheel += e.deltaY; clearTimeout(wheelT);
+      wheelT = setTimeout(() => { const dy = wheel; wheel = 0; act("you", { kind: "scroll", y: dy }); }, 200); }, { passive: false });
     async function act(action, extra = {}) {
       try { apply(await api("/char/browse", { method: "POST", body: JSON.stringify({ action, ...extra }) })); if (!polling) poll(); }
       catch (e) { statusEl.textContent = e.body?.detail || "That didn't work."; }
@@ -1205,7 +1261,8 @@ async function renderSpace(base = "/space") {
       const over = ["done", "failed", "stopped"].includes(r.status); // the server runs ahead of the show: the end is said when the show gets there
       if (!over) statusEl.textContent = WORDS[r.status] || r.status; else if (r.status === "stopped" || r.error) stopBtn.hidden = true;
       if (r.status === "running") el.dataset.phase = "run";
-      isLive = r.live; offBtn.hidden = !r.live; if (r.live && img.hidden && !gone) stream(true); if (!r.live && !img.hidden) stream(false);
+      if (r.live && !isLive) setTimeout(fitNow, 60); // its browser just opened: it takes this panel's shape
+      isLive = r.live; offBtn.hidden = !r.live; together.hidden = !r.live; if (r.live && img.hidden && !gone) stream(true); if (!r.live && !img.hidden) stream(false);
       if (!typing && r.url) addr.textContent = r.url;
       intent.replaceChildren(...(r.intent ? [h("b", {}, "My plan: "), r.intent] : r.status === "planning" ? [h("i", {}, "Working out what to open and why…")] : []));
       steer.hidden = r.status !== "waiting";
@@ -1274,7 +1331,7 @@ async function renderSpace(base = "/space") {
           ...(r.learned ? [h("p", { class: "sp-b-learned" }, `It wrote down how it did this: a recipe for ${r.learned}. `, h("button", { type: "button", onclick: () => openRecipes() }, "See recipes"))] : [])); end.dataset.kind = "ok"; mood("happy"); }
       else { end.replaceChildren(h("h3", {}, r.status === "stopped" ? "Stopped" : "It couldn't finish"), h("p", {}, r.error || (r.status === "stopped" ? "You stopped it. What it did so far is in the steps." : "Something went wrong."))); end.dataset.kind = "bad"; mood(r.status === "stopped" ? "" : "sad"); }
       end.hidden = false; await travel(at(end, .97, .25));
-      if (r.opinion && !gone) { await wait(1200); hide(); // the space is its own again: what it thinks comes out of it in dots, as its replies do; /browse brings the screen back
+      if (r.opinion && !gone && !wide) { await wait(1200); hide(); // the space is its own again: what it thinks comes out of it in dots, as its replies do; /browse brings the screen back
         web?.say({ text: r.opinion + (r.learned ? `\n(I wrote down how: a recipe for ${r.learned}.)` : ""), events: [] }); } }
     bdot.style.translate = `${pos[0]}px ${pos[1]}px`; show(); apply(r0);
     return { show, close, hide };
@@ -1310,12 +1367,13 @@ async function renderSpace(base = "/space") {
     if (prev) { prev.remove(); return; }
     const who = all.find((v) => v.kind === "persona")?.act_arg || "Dot";
     const ACTS = [["look", "look up", "cayde 6"], ["talk", "talk like", "Cayde 6"], ["spawn", "hatch a creature that", "watson: lists the clues in the paper"],
-      ["sleep", "go to sleep and learn", ""], ["say", "say", "Ace of Spades, best gun"], ["color", "turn Dot", "red"]];
+      ["sleep", "go to sleep and learn", ""], ["say", "say", "Ace of Spades, best gun"], ["color", "turn Dot", "red"],
+      ...(base === "/char" ? [["steer", "steer its thoughts toward", "the sea"]] : [])]; // a direction inside the model: only the character page runs one
     let word, n, act, arg, out, sentence = "", tick = 0, timer;
     const compose = () => { const [k] = ACTS.find(([k]) => k === act.value), a = arg.value.trim(), w = word.value.trim(), x = Math.max(1, parseInt(n.value, 10) || 1);
       const [name, task] = a.split(":").map((t) => t.trim());
       const doing = { look: `look up ${a}`, talk: `talk like ${a}`, spawn: `spawn a creature called ${name || "helper"}${task ? ` that ${task}` : ""}`,
-        sleep: "go to sleep and reflect", say: `say ${a}`, color: `turn Dot ${a}` }[k];
+        sleep: "go to sleep and reflect", say: `say ${a}`, color: `turn Dot ${a}`, steer: `steer toward ${a}` }[k];
       return w ? `when i say ${w} ${x} times, ${doing}` : ""; };
     const refresh = () => { clearTimeout(timer); arg.hidden = act.value === "sleep"; arg.placeholder = `e.g. ${ACTS.find(([k]) => k === act.value)[2]}`;
       sentence = compose(); out.replaceChildren(sentence ? h("q", {}, sentence) : h("p", { class: "sp-steer-hint" }, "Type the word or phrase it should count. The grey text in the boxes is only an example."));
@@ -1324,7 +1382,7 @@ async function renderSpace(base = "/space") {
         if (mine === tick) out.replaceChildren(h("q", {}, sentence), ...(r.rules.length ? r.rules.map((d) => h("p", { class: "sp-steer-read" }, `${who} reads it as: ${d}`))
           : [h("p", { class: "sp-steer-bad" }, "I can't read that as a rule yet. Try a shorter phrase.")])); } catch { /* the preview is a help, not a gate */ } }, 250); };
     const field = (label, el) => h("label", { class: "sp-steer-f" }, h("span", {}, label), el);
-    const modal = h("div", { class: "sp-steer-modal", role: "dialog", "aria-modal": "true", "aria-label": "Teach a rule" },
+    const modal = h("div", { class: `sp-steer-modal${base === "/char" ? " sp-mesh-modal" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": "Teach a rule" },
       h("form", { class: "sp-steer-dialog", onsubmit: async (e) => { e.preventDefault(); if (!sentence) return word.focus(); modal.remove(); await send(sentence); } },
         h("header", { class: "sp-steer-head" }, h("div", {}, h("h2", {}, `Teach ${who} a rule`), h("p", {}, "Fill the blanks. You see how it is read before anything is saved.")),
           h("button", { type: "button", class: "sp-steer-close", "aria-label": "Close", onclick: () => modal.remove() }, "✕")),
@@ -1341,6 +1399,53 @@ async function renderSpace(base = "/space") {
     modal.addEventListener("keydown", (e) => { if (e.key === "Escape") modal.remove(); });
     modal.addEventListener("pointerdown", (e) => { if (e.target === modal) modal.remove(); });
     root.append(modal); refresh(); word.focus();
+  }
+
+  // Steering (/char): every vector that pushes its replies, a slider each in the range the server gives, and a box that fits a new one
+  // from your words. Nothing here is hard-coded: the server says which vectors there are and how far each may go.
+  async function openVectors() {
+    const prev = root.querySelector(".sp-vec-modal"); if (prev) { prev.remove(); return; }
+    const body = h("div", { class: "sp-vec-body", "aria-live": "polite" }, h("p", { class: "sp-steer-hint" }, "Reading what steers it…"));
+    const said = h("p", { class: "sp-vec-said", role: "status" });
+    const words = h("input", { class: "sp-inp", placeholder: "e.g. calmer and kinder, or think about the sea", "aria-label": "A new direction, in words", maxlength: "200" });
+    const fitBtn = h("button", { type: "submit", class: "sp-btn-prime" }, "Fit and turn on");
+    const close = () => modal.remove();
+    const pct = (v) => (v > 0 ? "+" : "") + v.toFixed(3);
+    function draw(r) {
+      const engine = h("div", { class: "sp-vec-engine" }, h("span", {}, r.steerable ? "Steering" : "Not steerable:"), h("code", {}, r.model || "no model"),
+        r.models.length ? h("label", { class: "sp-vec-pick" }, h("span", {}, "chat model"), h("select", { class: "sp-inp", onchange: async (e) => {
+          said.textContent = "Switching the chat model…";
+          try { await api("/settings", { method: "PATCH", body: JSON.stringify({ chat_model: e.target.value }) }); draw(await api("/char/steer")); said.textContent = `Chat now runs on ${e.target.value}. It loads on the next reply.`; }
+          catch (x) { said.textContent = x.body?.detail || "Could not switch."; } } },
+          ...[...new Set([r.model, ...r.models])].map((m) => h("option", { value: m, selected: m === r.model }, m)))) : null);
+      const rows = r.vectors.map((v) => {
+        const out = h("output", {}, v.auto ? "auto" : pct(v.eps ?? 0));
+        const range = h("input", { type: "range", min: String(v.min), max: String(v.max), step: "0.005", value: String(v.eps ?? 0), "aria-label": v.label, disabled: v.auto || !r.steerable,
+          oninput: (e) => { out.textContent = pct(+e.target.value); },
+          onchange: async (e) => { try { draw(await api("/char/steer/dial", { method: "POST", body: JSON.stringify({ id: v.id, eps: +e.target.value }) })); said.textContent = `${v.label}: ${pct(+e.target.value)}.`; } catch (x) { said.textContent = x.body?.detail || "Could not set it."; } } });
+        const auto = v.kind === "world" ? h("label", { class: "sp-vec-auto" }, h("input", { type: "checkbox", checked: v.auto, onchange: async (e) => {
+          draw(await api("/char/steer/dial", { method: "POST", body: JSON.stringify({ id: v.id, eps: e.target.checked ? null : 0.02 }) })); } }), "auto") : null;
+        const off = v.kind === "direction" ? h("button", { type: "button", class: "sp-vec-x", "aria-label": `Remove ${v.label}`, onclick: async () => { draw(await api("/char/steer/dial", { method: "POST", body: JSON.stringify({ id: v.id, remove: true }) })); } }, "✕") : null;
+        return h("div", { class: `sp-vec-row ${v.kind}` }, h("span", { class: "sp-vec-label" }, v.label), range, out, auto || off || h("span"));
+      });
+      body.replaceChildren(engine, ...rows, r.steerable ? "" : h("p", { class: "sp-steer-bad" }, "This chat model runs on a server, which can't be steered. Pick an MLX model above."));
+      fitBtn.disabled = !r.steerable;
+    }
+    const modal = h("div", { class: "sp-steer-modal sp-vec-modal sp-mesh-modal", role: "dialog", "aria-modal": "true", "aria-label": "Steering" },
+      h("form", { class: "sp-steer-dialog", onsubmit: async (e) => { e.preventDefault(); const w = words.value.trim(); if (!w) return words.focus();
+        fitBtn.disabled = true; said.textContent = `Fitting “${w}” on its own thoughts: about 20 seconds the first time…`;
+        try { draw(await api("/char/steer/direction", { method: "POST", body: JSON.stringify({ words: w }) })); words.value = ""; said.textContent = `“${w}” is on, gently. Slide it up, or below zero to push away from it.`; }
+        catch (x) { said.textContent = x.body?.detail || "Could not fit that."; } fitBtn.disabled = false; } },
+        h("header", { class: "sp-steer-head" }, h("div", {}, h("h2", {}, "Steering"), h("p", {}, "Vectors added inside the model as it writes each reply. Higher pushes harder; at the top of a slider the words start to break.")),
+          h("button", { type: "button", class: "sp-steer-close", "aria-label": "Close", onclick: close }, "✕")),
+        body,
+        h("div", { class: "sp-vec-new" }, h("label", { class: "sp-steer-f" }, h("span", {}, "Steer it toward"), words), fitBtn),
+        said,
+        h("footer", {}, h("button", { type: "button", class: "sp-steer-ghost", onclick: () => { close(); openSteerStudio(); } }, "Word rules instead…"))));
+    modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    modal.addEventListener("pointerdown", (e) => { if (e.target === modal) close(); });
+    root.append(modal); words.focus();
+    try { draw(await api("/char/steer")); } catch { body.replaceChildren(h("p", { class: "sp-steer-bad" }, "Could not read the steering. Is the app still running?")); }
   }
 
   let learnMode = false;
@@ -1417,7 +1522,7 @@ async function renderSpace(base = "/space") {
     }
     const off = web?.chatOff?.(); if (off) { web.say({ text: off, events: [] }); return; } // asleep or learning: chat is off, commands still work
     if (t.toLowerCase() === "/steer" || t.toLowerCase() === "steer" || t.toLowerCase() === "/steer mode") {
-      openSteerStudio();
+      base === "/char" ? openVectors() : openSteerStudio();
       return;
     }
     if (t.toLowerCase() === "/learn" || t.toLowerCase() === "/learn more" || t.toLowerCase() === "learn more") {

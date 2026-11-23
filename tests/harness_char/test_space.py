@@ -657,3 +657,17 @@ def test_a_voice_that_only_names_them_is_retried_once_then_refused(monkeypatch: 
 def test_hollow_reads_how_they_talk_not_their_name():
     assert space.hollow("Yoda", "Yoda from Star Wars") and space.hollow("Speak as Yoda from Star Wars.", "Yoda from Star Wars")
     assert not space.hollow("Speak as Yoda: calm, riddling, verbs come last.", "Yoda from Star Wars")
+
+
+def test_a_rule_can_steer_the_model_toward_words(monkeypatch) -> None:
+    ask = "when i say ocean 3 times, steer him toward the sea"
+    v = space.fold([space.clean_var({"name": "ocean", "kind": "count", "pattern": "ocean", "every": 3, "every_say": "steer him toward the sea"})], ask)[0]
+    assert (v["every"], v["every_say"], v["act"], v["act_arg"], v["act_on"]) == (3, "", "steer", "the sea", "every")
+    assert "steer its thoughts toward the sea" in space.define(v)
+    from harness_char import char
+    got = []
+    monkeypatch.setattr(char, "add_direction", lambda w: got.append(w) or {"vectors": [{"id": "dir-x", "kind": "direction", "label": w}]})
+    assert space.steer("the sea") == {"steered": "the sea", "steer": {"id": "dir-x", "kind": "direction", "label": "the sea"}} and got == ["the sea"]
+    monkeypatch.setattr(char, "add_direction", lambda w: (_ for _ in ()).throw(ValueError("steering needs an MLX engine")))
+    with pytest.raises(RuntimeError, match="MLX"):  # a rule's failure is a RuntimeError: the event carries it, nothing crashes
+        space.steer("the sea")

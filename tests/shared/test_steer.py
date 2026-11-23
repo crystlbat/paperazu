@@ -163,3 +163,67 @@ def test_world_concept_contrasts_its_world_with_the_other_worlds(monkeypatch, tm
     assert all(p.startswith("You live in the world of Zed") for p in pos)
     assert [n[:len(steer.OTHER_WORLDS[i % 4])] for i, n in enumerate(neg)] == [steer.OTHER_WORLDS[i % 4] for i in range(len(neg))]
     assert [n.removeprefix(steer.OTHER_WORLDS[i % 4]) for i, n in enumerate(neg)] == steer.GENERIC
+
+
+def test_each_harness_fact_gets_its_own_vector_and_keys_that_pick_it(monkeypatch, tmp_path):
+    import numpy as np
+    monkeypatch.setattr(steer, "_dir", lambda: tmp_path)
+    d = json.loads(steer.ENV_FILE.read_text())["facts"]
+    rng = np.random.default_rng(0)
+    base = rng.standard_normal((len(d) + 1, 32))  # a fake model: every question about fact i sits near base[i], the live ones near the last
+    live = json.loads(steer.ENV_FILE.read_text())["live"]
+    home = ({q: i for i, f in enumerate(d) for q in f["questions"]} | {q: len(d) for q in live}
+            | {"so how much RAM has your laptop got?": 0, "so how many cycles so far?": len(d)})
+    fake = lambda texts, name=None, **k: np.stack([np.stack([base[home[t.split("\n\n")[-1]]] + 0.3 * rng.standard_normal(32) if t.split("\n\n")[-1] in home
+                                                       else 3 * rng.standard_normal(32) for t in texts])] * 6)
+    monkeypatch.setattr(steer, "states", fake)
+    fitted = []
+    real_fit = steer.fit
+    monkeypatch.setattr(steer, "fit", lambda c, pos, neg, keys=False: (fitted.append((c, pos, neg)), real_fit(c, pos, neg, keys=keys))[1])
+    assert steer.fact_for("so how much RAM has your laptop got?") == ""  # nothing fitted yet: a reply never waits on a fit
+    cs = steer.fact_concepts()
+    assert len(cs) == len(fitted) == len(d) and len({c for c, _ in cs}) == len(d)
+    c, pos, neg = fitted[0]
+    assert neg == d[0]["questions"] and pos[0] == f"Remember this about yourself: {d[0]['fact']}\n\n{neg[0]}"  # the fact in mind vs asked cold
+    assert steer.fact_concepts() == cs and len(fitted) == len(d)  # already fitted, keys and all: no refit
+    assert steer.fact_for("so how much RAM has your laptop got?") == cs[0][0]  # matched by its state, sharing no question's words
+    assert steer.fact_for("Tell me a joke.") == ""  # near no key: no fact pushed
+    base[len(d)] = base[0] + 0.5 * rng.standard_normal(32)  # a live question sitting near a fact's keys, as on the real model
+    assert steer.live_keys() is not None
+    assert steer.fact_for("so how many cycles so far?") == ""  # nearer the live keys: what changes is the harness line's, no fact pushed
+
+
+def test_local_models_lists_downloaded_mlx_chat_models_only(monkeypatch, tmp_path):
+    def snap(repo, cfg, files=("model.safetensors",), tpl=True):
+        d = tmp_path / f"models--{repo.replace('/', '--')}" / "snapshots" / "abc"
+        d.mkdir(parents=True)
+        (d / "config.json").write_text(json.dumps(cfg))
+        for f in files:
+            (d / f).write_text("")
+        if tpl:
+            (d / "chat_template.jinja").write_text("{{ messages }}")
+    q = {"quantization": {"bits": 4}}
+    snap("a/gemma-mlx", {"architectures": ["Gemma4ForConditionalGeneration"], **q})
+    snap(steer.MODEL, {"architectures": ["Qwen3_5ForConditionalGeneration"], **q})  # the default: the steer engine already
+    snap("b/base-llama", {"architectures": ["LlamaForCausalLM"]}, tpl=False)  # no chat template, not MLX
+    snap("c/audio-mlx", {"architectures": ["Lfm3AudioForConditionalGeneration"], **q})
+    snap("d/no-weights", {"architectures": ["Qwen3_5ForConditionalGeneration"], **q}, files=())
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    assert steer.local_models() == ["a/gemma-mlx"]
+
+
+def test_a_direction_is_fitted_from_balanced_passages_and_rides_the_middle_band(monkeypatch, tmp_path):
+    import numpy as np
+    monkeypatch.setattr(steer, "_dir", lambda: tmp_path)
+    seen = []
+    monkeypatch.setattr(steer, "states", lambda texts, name=None, pool="last", raw=False: (seen.append((len(texts), pool, raw)),
+                        np.stack([np.stack([np.ones(8) * ("sea" in t) + np.arange(8) * .01 for t in texts])] * 10))[1])
+    asked = []
+    c = steer.direction_concept("the  sea", passages=lambda p: asked.append(p) or p)
+    others = [o for o in steer.OTHER_TOPICS if "sea" not in o]
+    assert asked.count("Write three vivid sentences about the sea.") == 2 and len(asked) == len(steer.PASSAGE_ANGLES) * (2 + len(others))
+    assert all(sum(a.format(o) in asked for o in others) == len(others) for a in steer.PASSAGE_ANGLES)  # every style on both sides: style cancels
+    assert seen[0][1:] == ("mean", True)  # each passage's mean state, read as plain text
+    z = steer.vectors(c)
+    assert tuple(z["band"]) == steer.MEAN_BAND and z["v"][3] @ np.ones(8) > 0  # points toward the sea
+    assert steer.direction_concept("the sea", passages=lambda p: 1 / 0) == c  # its words name it: reused, nothing written again

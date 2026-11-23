@@ -109,6 +109,30 @@ def char_sorter(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     return char.sorter(int(body.get("limit") or 1))
 
 
+@router.get("/char/steer")
+def char_steer() -> dict[str, Any]:
+    """The steering panel: the chat engine, whether it can steer, and each vector's strength and range."""
+    return char.steer_panel()
+
+
+@router.post("/char/steer/dial")
+def char_steer_dial(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Turn one vector up or down ({"id", "eps"}; "world" with eps null goes back to auto), or take a direction off ({"id", "remove": true})."""
+    try:
+        return char.set_steer_dial(str(body.get("id") or ""), body.get("eps"), remove=bool(body.get("remove")))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, detail=str(e))
+
+
+@router.post("/char/steer/direction")
+def char_steer_direction(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Fit a new direction from words ({"words": "calmer"}) and switch it on: about 20 s the first time."""
+    try:
+        return char.add_direction(str(body.get("words") or ""))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, detail=str(e))
+
+
 @router.post("/char/steer/fit")
 def char_steer_fit(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     """Fit the world and truth vectors for each named MLX model in turn (default: the steer engine)."""
@@ -299,6 +323,15 @@ def char_browse() -> dict[str, Any]:
     return browse.status()
 
 
+@router.get("/char/browse/frame")
+def char_browse_frame() -> Response:
+    """The browser's picture right now, one JPEG: the page asks again when it has drawn it (an MJPEG <img> stays blank in some browsers)."""
+    d = browse.DRIVER.get("d")
+    if not (d and d.alive() and d.frame):
+        raise HTTPException(404, detail="Its browser is not open.")
+    return Response(d.frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/char/browse/live")
 def char_browse_live() -> StreamingResponse:
     """The browser's live picture, as MJPEG for an <img> on Dot's screen."""
@@ -329,11 +362,11 @@ def char_recipe_forget(site: str) -> dict[str, Any]:
 
 @router.post("/char/browse")
 def char_browse_do(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    """start (task), replan (note), go (plan: the commands as you edited them), stop, or close (the browser)."""
+    """start (task), replan (note), go (plan: the commands as you edited them), stop, close (the browser), you (kind, x, y, text), or ask."""
     action = str(body.get("action") or "start")
     try:
-        if action == "start":
-            return browse.start(str(body.get("task") or ""))
+        if action == "start":  # auto and plan: /tag-browse opens a page and goes, with no plan to approve
+            return browse.start(str(body.get("task") or ""), auto=bool(body.get("auto")), plan=str(body.get("plan") or ""))
         if action == "replan":
             return browse.replan(str(body.get("note") or ""))
         if action == "go":
@@ -342,6 +375,12 @@ def char_browse_do(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
             return browse.stop()
         if action == "close":
             return browse.close_browser()
+        if action == "you":  # you, on its screen: click, scroll or type, between its own steps
+            return browse.yours(str(body.get("kind") or ""), float(body.get("x") or 0), float(body.get("y") or 0), str(body.get("text") or ""))
+        if action == "ask":
+            return browse.ask()
+        if action == "fit":  # the panel it is shown in: its page takes that shape
+            return browse.fit(float(body.get("w") or 0), float(body.get("h") or 0))
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
     except RuntimeError as e:

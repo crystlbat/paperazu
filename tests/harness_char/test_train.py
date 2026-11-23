@@ -175,6 +175,7 @@ def test_a_pipeline_run_gathers_fits_then_steers_round_after_round(monkeypatch):
     monkeypatch.setattr(train, "_one_step", lambda: (models.append(settings.get_all().model_name), ("ok", "x"))[1])
     monkeypatch.setattr(llm, "ensure", lambda s, m, **k: fits.append(m))
     monkeypatch.setattr(steer, "world_concept", lambda: "w")
+    monkeypatch.setattr(steer, "fact_concepts", lambda **k: []); monkeypatch.setattr(steer, "live_keys", lambda **k: None)
     monkeypatch.setattr(steer, "truth_concept", lambda: "")
     monkeypatch.setattr(char, "disposition", lambda: {"curiosity": 5.0, "maturity": 0.1})
     run_id = _run_with(monkeypatch, {"gather": "dory", "gather_steps": 2, "steer_steps": 1, "max_steps": 8})
@@ -207,6 +208,7 @@ def test_a_pipeline_run_can_steer_another_mlx_model(monkeypatch):
     monkeypatch.setattr(train, "_one_step", lambda: (models.append(settings.get_all().model_name), ("ok", "x"))[1])
     monkeypatch.setattr(llm, "ensure", lambda s, m, **k: fits.append(m))
     monkeypatch.setattr(steer, "world_concept", lambda: "w")
+    monkeypatch.setattr(steer, "fact_concepts", lambda **k: []); monkeypatch.setattr(steer, "live_keys", lambda **k: None)
     monkeypatch.setattr(steer, "truth_concept", lambda: "")
     monkeypatch.setattr(char, "disposition", lambda: {"curiosity": 5.0, "maturity": 0.1})
     _run_with(monkeypatch, {"gather": "dory", "gather_steps": 1, "steer_steps": 1, "max_steps": 3, "steer_model": "mlx:org/gemma"})
@@ -220,6 +222,7 @@ def test_fit_all_fits_each_mlx_model_in_turn_one_in_memory(monkeypatch, tmp_path
     loaded = []
     monkeypatch.setattr(llm, "ensure", lambda s, m, **k: loaded.append(m))
     monkeypatch.setattr(steer, "world_concept", lambda: f"w-{loaded[-1]}")
+    monkeypatch.setattr(steer, "fact_concepts", lambda **k: []); monkeypatch.setattr(steer, "live_keys", lambda **k: None)
     monkeypatch.setattr(steer, "truth_concept", lambda: "")
     monkeypatch.setattr(steer, "vectors", lambda c: {"corr": np.array([0.0, 0.4, 0.9])})
     got = train.fit_all([llm.STEER, "mlx:org/gemma", llm.STEER])

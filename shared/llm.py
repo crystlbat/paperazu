@@ -43,7 +43,7 @@ def client(s: Settings, timeout: float | None = None, base_url: str | None = Non
 def model_status(s: Settings) -> dict[str, Any]:
     got = _model_status(s)
     if steer.available():  # always on offer: it needs no server
-        got["models"] = [*got["models"], STEER, *dict.fromkeys(m for m in (s.model_name, s.chat_model) if m.startswith(MLX))]
+        got["models"] = [*got["models"], STEER, *dict.fromkeys([*(m for m in (s.model_name, s.chat_model) if m.startswith(MLX)), *(MLX + m for m in steer.local_models())])]
         if is_steer(s.model_name):
             got.update(status="ready", label=("steer engine" if s.model_name == STEER else s.model_name) + (" loaded" if steer.loaded() else " (loads when needed)"))
     return got

@@ -1501,3 +1501,75 @@ body:has(.st) .sp-ear { position: fixed; z-index: 70; }
 .sw-optim { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; } .sw-optim li { display: flex; gap: 8px; align-items: center; } .sw-optim p { margin: 0; font-size: 12px; color: #a1a1aa; }
 .sw-goal .sw-fv b { color: #fff; } .sw-gain { margin-right: 8px; font-family: var(--mono, monospace); } .sw-gain[data-dir="up"] { color: #7dffa8; } .sw-gain[data-dir="down"] { color: #ff7a7a; }
 .sw-goal .sw-fv:first-child[data-dir="up"] b, .sw-goal .sw-fv:nth-child(2)[data-dir="up"] b { color: #7dffa8; } .sw-goal .sw-fv:first-child[data-dir="down"] b, .sw-goal .sw-fv:nth-child(2)[data-dir="down"] b { color: #ff7a7a; }
+
+/* /tag-browse: the whole window, its browser on the left 4/5; on the right what it is doing, and your chat docked at the bottom */
+.sp-b--wide { position: fixed; inset: 0; z-index: 60; height: auto; padding: 12px 16px 16px; gap: 12px 14px; display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(260px, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #05070a; }
+.sp-b--wide > .sp-b-head { grid-column: 1 / -1; }
+.sp-b--wide > .sp-b-body { display: block; grid-column: 1; grid-row: 2; min-height: 0; }
+.sp-b--wide .sp-b-live { height: 100%; border-radius: 10px; background: #0b0e13; }
+.sp-b--wide .sp-b-img { width: 100%; height: 100%; object-fit: contain; cursor: pointer; box-shadow: none; }
+.sp-b--wide .sp-b-bar { border-radius: 8px; padding: 6px 12px; }
+.sp-b--wide button { border-radius: 8px; }
+.sp-b-side { grid-column: 2; grid-row: 2; min-height: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.sp-b-sec { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #7d8797; }
+.sp-b-top { display: grid; gap: 4px; } .sp-b-side .sp-b-task, .sp-b-side .sp-b-intent { display: block; font-size: 13px; color: #cfd6e2; }
+.sp-b-mid { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.sp-b-side .sp-b-feed { overflow: visible; gap: 4px; }
+.sp-b-side .sp-b-feed li { border-radius: 8px; padding: 6px 8px; font-size: 12px; border-color: rgb(255 255 255 / .08); background: rgb(255 255 255 / .03); }
+.sp-b-side .sp-b-end { max-height: none; border-radius: 10px; background: color-mix(in srgb, var(--dot, #6ff7ff) 8%, transparent); }
+.sp-b-side .sp-b-end h3 { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; } .sp-b-side .sp-b-end p { font-size: 13px; }
+.sp-b-dock { flex: none; display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .1); }
+.sp-b-chatlog { display: grid; gap: 6px; max-height: 26vh; overflow: auto; }
+.sp-b-chatlog p { margin: 0; padding: 6px 10px; border-radius: 10px 10px 10px 2px; background: rgb(255 255 255 / .05); overflow-wrap: anywhere; }
+.sp-b-chatlog .sp-b-you { justify-self: end; border-radius: 10px 10px 2px 10px; background: color-mix(in srgb, var(--dot, #6ff7ff) 16%, transparent); }
+.sp-b-dock .sp-b-note { flex: none; width: 100%; min-width: 0; box-sizing: border-box; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.sp-b-dock .sp-b-row { display: grid; gap: 6px; } .sp-b-dock .sp-b-row button { text-align: center; font-size: 12px; }
+.sp-b-side .sp-b-end h3 { color: var(--dot, #6ff7ff); opacity: 1; }
+@media (max-width: 700px) { .sp-b--wide { grid-template-columns: 1fr; grid-template-rows: auto 55vh minmax(0, 1fr); } .sp-b-side { grid-column: 1; grid-row: 3; } }
+
+/* Steering (/char), in the mesh's own language: black with the fine dither, one mono face, tiny tracked uppercase labels, hairlines,
+   square corners; white for what is set, yellow only for what is live */
+.sp-mesh-modal { --sig: #ffe600; --hair: rgb(255 255 255 / .16); background: rgb(0 0 0 / .72); backdrop-filter: blur(6px); }
+.sp-mesh-modal .sp-steer-dialog { width: min(680px, calc(100vw - 32px)); gap: 0; padding: 0; border-radius: 0; border: 1px solid var(--hair); box-shadow: none;
+  background: #000 radial-gradient(rgb(255 255 255 / .045) 1px, transparent 1.2px) 0 0 / 5px 5px; font-family: var(--mono, ui-monospace, monospace); color: #fff; }
+.sp-mesh-modal .sp-steer-head { padding: 22px 24px 18px; border-bottom: 1px solid var(--hair); }
+.sp-mesh-modal .sp-steer-head h2 { font: 400 28px/1 var(--mono); letter-spacing: -.03em; text-transform: uppercase; color: #fff; }
+.sp-mesh-modal .sp-steer-head p { margin-top: 10px; font: 11px/1.6 var(--mono); color: rgb(255 255 255 / .55); max-width: 52ch; }
+.sp-mesh-modal .sp-steer-close { border-radius: 0; background: none; border: 1px solid var(--hair); color: rgb(255 255 255 / .8); width: 30px; height: 30px; font: 12px/1 var(--mono); }
+.sp-mesh-modal .sp-steer-close:is(:hover, :focus-visible) { color: #fff; border-color: #fff; outline: 0; }
+.sp-vec-body { display: grid; }
+.sp-vec-engine { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 24px; border-bottom: 1px solid var(--hair); font: 10px/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgb(255 255 255 / .55); }
+.sp-vec-engine code { font: 12px/1 var(--mono); letter-spacing: 0; text-transform: none; color: #fff; }
+.sp-vec-pick { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.sp-mesh-modal select, .sp-mesh-modal .sp-inp { border-radius: 0; background: transparent; border: 1px solid var(--hair); color: #fff; font: 12px/1.2 var(--mono); padding: 8px 10px; box-shadow: none; }
+.sp-mesh-modal select { max-width: 280px; } .sp-mesh-modal select option { background: #000; }
+.sp-mesh-modal :is(select, .sp-inp):focus-visible { outline: 0; border-color: var(--sig); }
+.sp-vec-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 4.5em 3.5em; align-items: center; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--hair); }
+.sp-vec-row.direction .sp-vec-label::before { content: "→ "; color: var(--sig); }
+.sp-vec-label { font: 12px/1.45 var(--mono); color: #fff; overflow-wrap: anywhere; }
+.sp-vec-row input[type=range] { width: 100%; accent-color: var(--sig); } .sp-vec-row input[type=range]:disabled { opacity: .3; }
+.sp-vec-row output { font: 12px/1 var(--mono); color: var(--sig); text-align: right; } .sp-vec-row:has(input:disabled) output { color: rgb(255 255 255 / .55); }
+.sp-vec-auto { display: flex; align-items: center; gap: 6px; font: 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgb(255 255 255 / .55); }
+.sp-vec-auto input { accent-color: var(--sig); }
+.sp-vec-x { justify-self: end; border-radius: 0; background: none; border: 1px solid var(--hair); color: rgb(255 255 255 / .8); width: 28px; height: 28px; font: 11px/1 var(--mono); cursor: pointer; }
+.sp-vec-x:is(:hover, :focus-visible) { color: #fff; border-color: #fff; outline: 0; }
+.sp-vec-new { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; padding: 18px 24px 8px; }
+.sp-vec-new .sp-steer-f { flex: 1 1 280px; } .sp-mesh-modal .sp-steer-f > span { font: 10px/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgb(255 255 255 / .55); }
+.sp-mesh-modal .sp-btn-prime { border-radius: 0; background: var(--sig); color: #000; border: 1px solid var(--sig); box-shadow: none; font: 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; padding: 11px 14px; cursor: pointer; }
+.sp-mesh-modal .sp-btn-prime:disabled { background: none; color: rgb(255 255 255 / .4); border-color: var(--hair); cursor: default; }
+.sp-vec-said { margin: 0; padding: 4px 24px 0; min-height: 1.6em; font: 11px/1.6 var(--mono); color: var(--sig); }
+.sp-mesh-modal footer { padding: 14px 24px 20px; }
+.sp-mesh-modal .sp-steer-ghost { border-radius: 0; border: 1px solid var(--hair); background: none; color: rgb(255 255 255 / .8); font: 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; padding: 10px 12px; }
+.sp-mesh-modal .sp-steer-ghost:is(:hover, :focus-visible) { color: #fff; border-color: #fff; outline: 0; }
+.sp-mesh-modal :is(.sp-steer-hint, .sp-steer-bad) { margin: 0; padding: 14px 24px; font: 11px/1.6 var(--mono); } .sp-mesh-modal .sp-steer-bad { color: #ff9e7a; }
+@media (max-width: 560px) { .sp-vec-row { grid-template-columns: 1fr 4em 2.5em; padding: 12px 16px; } .sp-vec-label { grid-column: 1 / -1; } .sp-vec-pick { margin-left: 0; }
+  .sp-mesh-modal :is(.sp-steer-head, .sp-vec-engine, .sp-vec-new, .sp-vec-said, footer) { padding-left: 16px; padding-right: 16px; } }
+/* the word-rules dialog on /char, in the same language */
+.sp-mesh-modal .sp-steer-line { padding: 18px 24px 0; font: 400 15px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: #fff; }
+.sp-mesh-modal .sp-steer-line > span { padding-bottom: 9px; }
+.sp-mesh-modal .sp-steer-out { margin: 18px 24px 0; min-height: 56px; border-radius: 0; background: none; border: 1px dashed var(--hair); }
+.sp-mesh-modal .sp-steer-out q { font: 12px/1.5 var(--mono); color: #fff; }
+.sp-mesh-modal .sp-steer-read { font: 12px/1.5 var(--mono); color: var(--sig); } .sp-mesh-modal .sp-steer-bad { padding: 0; margin-top: 8px; }
+.sp-mesh-modal .sp-steer-out .sp-steer-hint { padding: 0; color: rgb(255 255 255 / .55); }
+.sp-mesh-modal footer { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

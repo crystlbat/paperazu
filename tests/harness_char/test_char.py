@@ -1988,3 +1988,82 @@ def test_the_plan_never_reaches_for_a_name_its_world_gate_has_not_passed(monkeyp
     r = char.rest(True, only="plan", force=True)
     assert "Master Chief" in seen[0] and "Xbox One" not in seen[0]  # an ungated name is not offered to the planner
     assert r["note"] == "Master Chief's armour"  # and a line that names it anyway is dropped
+
+
+def test_it_knows_the_harness_it_lives_in(mock_model: list[Any]):
+    char.update_profile("Cortana", "You are Cortana.", [], "")
+    char.add_memory("Resting: char Cortana", "0", source="sheet")
+    char.say("how many cycles have you run on this laptop?")
+    system = mock_model[-1][0]["content"]
+    assert "No learning cycle has run on you yet" in system and "Nothing steers your cycles yet" in system  # none yet is said, not left to guess
+    char.add_memory("Cycle: 13", "{}", source="sheet")
+    char.add_memory("Steer", json.dumps({"concept": "world-x", "eps": 0.02}), source="sheet")
+    char.say("can you help me plan my week?")
+    system = mock_model[-1][0]["content"]
+    assert "speak of it only when asked" in system and "rebuilt here on" not in system  # not asked: one quiet sentence
+    char.say("how do you learn on this laptop?")
+    system = mock_model[-1][0]["content"]
+    assert "rebuilt here on" in system and "the last was 13" in system and "strength 0.02" in system  # asked: real values from its rows
+
+
+def test_on_the_steer_engine_the_manner_rides_a_persona_vector_not_prompt_lines(monkeypatch, mock_model: list[Any]):
+    from shared import llm, settings, steer
+    char.update_profile("Cortana", "You are Cortana.", [], "")
+    char.add_memory("Tone", "Your manner of speech, in every sentence: like a soldier. Rewrite plain facts in that manner; never drop it.", source="sheet")
+    char.say("hello")
+    assert "like a soldier" in mock_model[-1][0]["content"]  # a server model: the tone stays a prompt line
+    char.add_memory("Resting: char Cortana", "", source="sheet")  # its resting marker, written once: a Tone before it is the last character's
+    char.add_memory("Tone", "Your manner of speech, in every sentence: like a soldier. Rewrite plain facts in that manner; never drop it.", source="sheet")
+    settings.update({"chat_model": llm.STEER})
+    monkeypatch.setattr(llm, "ensure", lambda s, m, **k: None)
+    monkeypatch.setattr(steer, "fact_for", lambda text: "")
+    fitted, on = [], []
+    monkeypatch.setattr(steer, "persona_concept", lambda sheet, name: fitted.append((sheet, name)) or "persona-x")
+    real = jobs.complete
+    monkeypatch.setattr(jobs, "complete", lambda s, m, **kw: (on.append(dict(steer.ON)), real(s, m, **kw))[1])
+    char.say("hello again")
+    assert "like a soldier" not in mock_model[-1][0]["content"] and "You are Cortana." in mock_model[-1][0]["content"]  # the short sheet stays
+    assert fitted[0] == ("You are Cortana.\nYour manner of speech, in every sentence: like a soldier. Rewrite plain facts in that manner; never drop it.", "You are Cortana.")
+    assert on[0] == {"persona-x": steer.PERSONA_STEP} and steer.ON == {}  # pushed for the reply only, and faintly at first
+    for _ in range(5):
+        char.say("and again")
+    con = db.connect()
+    ramp = [float(r[0]) for r in con.execute("SELECT content FROM char_memories WHERE title = 'Push: persona-x' ORDER BY id")]
+    con.close()
+    assert ramp == [0.005, 0.01, 0.015, 0.02, 0.02, 0.02]  # a step a reply, then held at its full push
+    monkeypatch.setattr(steer, "fact_for", lambda text: "fact-x")
+    monkeypatch.setattr(steer, "fact_concepts", lambda fit_missing=True: [("fact-x", {"fact": "You run on one laptop with 16 GB of memory."})])
+    char.say("how much memory has your laptop?")
+    assert on[-1]["fact-x"] == steer.FACT_EPS and "16 GB of memory" in mock_model[-1][0]["content"]  # asked: pushed, and its sentence said
+
+
+def test_the_steering_panel_dials_each_vector_and_fits_a_direction_from_words(monkeypatch, mock_model: list[Any]):
+    from shared import llm, settings, steer
+    char.update_profile("Cortana", "You are Cortana.", [], "")
+    char.add_memory("Resting: char Cortana", "", source="sheet")
+    settings.update({"chat_model": llm.STEER})
+    monkeypatch.setattr(llm, "ensure", lambda s, m, **k: None)
+    monkeypatch.setattr(llm, "model_status", lambda s: {"models": [llm.STEER, "mlx:x/gemma-mlx", "some-gguf"]})
+    p = char.steer_panel()
+    assert p["steerable"] and p["models"] == [llm.STEER, "mlx:x/gemma-mlx"]  # only what can be steered is offered
+    assert {v["id"]: v["eps"] for v in p["vectors"]} == {"persona": steer.PERSONA_EPS, "facts": steer.FACT_EPS, "world": None}
+    assert char.set_steer_dial("persona", 0.9)["vectors"][0]["eps"] == 0.04  # clamped to its range
+    assert char.set_steer_dial("world", 0.02) and settings.get_all().steer_eps == 0.02 and char.set_steer_dial("world", None)["vectors"][2]["auto"]
+    fitted = []
+    monkeypatch.setattr(steer, "direction_concept", lambda w: fitted.append(w) or "dir-calm")
+    p = char.add_direction("  calmer   and kinder ")
+    assert fitted == ["calmer and kinder"] and p["vectors"][-1] == {"id": "dir-calm", "label": "calmer and kinder", "eps": char.DIRECTION_EPS, "min": -0.12, "max": 0.12, "kind": "direction"}
+    monkeypatch.setattr(steer, "fact_for", lambda text: "")
+    monkeypatch.setattr(steer, "persona_concept", lambda sheet, name: "persona-x")
+    char.set_steer_dial("dir-calm", -0.03)
+    on = []
+    real = jobs.complete
+    monkeypatch.setattr(jobs, "complete", lambda s, m, **kw: (on.append(dict(steer.ON)), real(s, m, **kw))[1])
+    char.say("hello")
+    assert on[0]["dir-calm"] == -0.03 and "dir-calm" not in steer.ON  # pushed (away, below zero) for the reply only
+    char.set_steer_dial("persona", 0)
+    char.say("hello again")
+    assert "persona-x" not in on[-1]  # turned off: no persona push, its manner goes back to prompt lines
+    assert all(v["id"] != "dir-calm" for v in char.set_steer_dial("dir-calm", remove=True)["vectors"])
+    with pytest.raises(ValueError):
+        char.set_steer_dial("nonsense", 0.1)
