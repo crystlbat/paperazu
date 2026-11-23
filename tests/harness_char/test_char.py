@@ -2067,3 +2067,29 @@ def test_the_steering_panel_dials_each_vector_and_fits_a_direction_from_words(mo
     assert all(v["id"] != "dir-calm" for v in char.set_steer_dial("dir-calm", remove=True)["vectors"])
     with pytest.raises(ValueError):
         char.set_steer_dial("nonsense", 0.1)
+
+
+def test_the_pipeline_reads_each_stage_from_its_own_rows(monkeypatch):
+    from shared import steer
+    monkeypatch.setattr(steer, "fact_concepts", lambda fit_missing=True: [])
+    char.update_profile("Cortana", "You are Cortana.", [], "")
+    char.add_memory("Resting: char Cortana", "", source="sheet")
+    p = char.pipeline()
+    assert [s["key"] for s in p["stages"]] == ["seed", "gather", "prune", "fit", "steer"] and p["now"] == "gather"  # seeded, nothing learned yet
+    assert [s["state"] for s in p["stages"]] == ["done", "now", "todo", "todo", "todo"]
+    char.add_memory("Cycle: 1", "{}", source="sheet")
+    char.add_memory("A note", "Reach fell in 2552.", source="reflection")
+    char.add_memory("Checked: 1", "keep", source="sheet")
+    assert char.pipeline()["now"] == "fit" and char.pipeline()["stages"][2]["counts"] == ["1 kept", "0 dropped"]
+    char.add_memory("Steer", json.dumps({"concept": "world-x", "eps": 0.02, "truth": ""}), source="sheet")
+    p = char.pipeline()
+    assert p["now"] == "steer" and all(s["done"] for s in p["stages"]) and p["stages"][4]["counts"][0] == "1 steered cycles"
+
+
+def test_feedback_said_in_chat_becomes_a_standing_instruction():
+    assert char.keep_feedback("dont say () anymore, just talk")
+    assert "- dont say () anymore, just talk" in char.prompt_now()
+    assert not char.keep_feedback("dont say () anymore, just talk")  # kept once
+    for chat in ("don't worry about it", "never mind", "stop?", "do you always talk like this?", "hi"):
+        assert not char.keep_feedback(chat)
+    assert [i["text"] for i in char.instructions()] == ["dont say () anymore, just talk"]

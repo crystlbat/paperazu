@@ -109,6 +109,12 @@ def char_sorter(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     return char.sorter(int(body.get("limit") or 1))
 
 
+@router.get("/char/pipeline")
+def char_pipeline() -> dict[str, Any]:
+    """Where the live character is in seed, gather, prune, fit, steer: each stage's state and counts, read from its own rows."""
+    return char.pipeline()
+
+
 @router.get("/char/steer")
 def char_steer() -> dict[str, Any]:
     """The steering panel: the chat engine, whether it can steer, and each vector's strength and range."""

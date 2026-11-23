@@ -2,6 +2,8 @@
 a Recursive Feature Machine finds one concept direction per layer from labelled prompts; adding eps times it to every layer steers
 generation toward the concept (negative eps: away), and projecting onto it reads how much of the concept a text carries.
 The model runs in-process on MLX: the HTTP engines never expose hidden states."""
+import concurrent.futures
+import functools
 import hashlib
 import json
 import re
@@ -15,6 +17,20 @@ from shared import db
 
 MODEL = "mlx-community/Qwen3.5-4B-MLX-4bit"
 _M: dict[str, Any] = {}  # loaded model: name, model, tokenizer, layers, and what the taps do this call
+
+
+# MLX keeps its GPU streams per thread, and the server answers each request on whichever worker is free: a model loaded on one thread and run
+# on another fails with "There is no Stream(gpu, N) in current thread". So every MLX call runs on this one thread, in turn.
+_MLX = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+
+
+def _on_mlx(f: Any) -> Any:
+    @functools.wraps(f)
+    def run(*a: Any, **k: Any) -> Any:
+        if threading.current_thread().name.startswith("mlx"):
+            return f(*a, **k)  # already on it: a call from inside another
+        return _MLX.submit(f, *a, **k).result()
+    return run
 
 
 def local_models() -> list[str]:
@@ -38,8 +54,10 @@ def local_models() -> list[str]:
     return [m for m in dict.fromkeys(out) if m != MODEL]
 
 
+@_on_mlx
 def load(name: str = MODEL) -> None:
-    _load(name)
+    with _gen_lock:  # never swap models under a read or a reply in flight
+        _load(name)
 
 
 def current() -> str:
@@ -51,6 +69,7 @@ def loaded() -> bool:
     return bool(_M.get("name"))
 
 
+@_on_mlx
 def unload() -> bool:
     """Free the in-process model, so another engine can have the memory. True if one was loaded."""
     if not loaded():
@@ -112,6 +131,7 @@ def _prompt(tok: Any, text: str | list[dict[str, str]]) -> str:
         return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
 
+@_on_mlx
 def states(texts: list[str], name: str | None = None, pool: str = "last", raw: bool = False) -> np.ndarray:
     """Each text's hidden state after every layer, as [layers, texts, width]: its last token's, or (pool "mean") the mean over all its
     tokens. raw: the text as it is, not wrapped as a chat turn (a passage, not a question)."""
@@ -199,6 +219,7 @@ def vectors(concept: str) -> dict[str, np.ndarray]:
     return {k: z[k] for k in z.files}
 
 
+@_on_mlx
 def generate(text: str | list[dict[str, str]], steer: dict[str, float] | None = None, max_tokens: int = 120, temp: float = 0.0, name: str | None = None) -> str:
     """A reply (to a text, or to chat messages) with each concept in steer added at every layer (a mean-difference one only in its band),
     eps times that layer's mean state norm (negative: away from it). On Qwen3.5-4B, at all 31 layers: 0.01-0.02 shifts the tone, 0.04 writes
@@ -207,14 +228,14 @@ def generate(text: str | list[dict[str, str]], steer: dict[str, float] | None = 
     from mlx_lm import generate as gen
     from mlx_lm.sample_utils import make_sampler
 
-    m = _load(name or current())
-    add: dict[int, Any] = {}
-    for concept, eps in (steer or {}).items():
-        z = vectors(concept)
-        lo, hi = (int(m["n"] * f) for f in z["band"]) if "band" in z else (1, m["n"])  # a mean-difference vector rides its middle band only
-        for i in range(max(1, lo), hi):
-            add[i] = add.get(i, 0) + mx.array((eps * z["norm"][i] * z["v"][i]).astype(np.float32))
-    with _gen_lock:
+    with _gen_lock:  # the load too: a swap to another model mid-read (a learning step on its own model) would pull the taps out from under it
+        m = _load(name or current())
+        add: dict[int, Any] = {}
+        for concept, eps in (steer or {}).items():
+            z = vectors(concept)
+            lo, hi = (int(m["n"] * f) for f in z["band"]) if "band" in z else (1, m["n"])  # a mean-difference vector rides its middle band only
+            for i in range(max(1, lo), hi):
+                add[i] = add.get(i, 0) + mx.array((eps * z["norm"][i] * z["v"][i]).astype(np.float32))
         m["add"] = add
         try:
             return gen(m["model"], m["tok"], _prompt(m["tok"], text), max_tokens=max_tokens, sampler=make_sampler(temp=temp))

@@ -123,3 +123,37 @@ function drawChibi(g, x, y, R, spec, tint, k, t, alpha = 1, line = false) { // l
   g.restore();
   return face;
 }
+
+// A pipeline stage as a shape Dot can morph into (/pipeline): filled, in its own colours, so the dot cloud samples it like a chibi.
+// Returns where its face sits. seed: a seed with a sprout; gather: a bowl things fall into; prune: a funnel; fit: an arrow (a vector);
+// steer: a ship's wheel.
+function drawGlyph(g, x, y, R, glyph) {
+  const fill = (c, f) => { g.fillStyle = c; g.beginPath(); f(); g.fill(); };
+  g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  if (glyph === "seed") {
+    fill("#c98a3a", () => g.ellipse(x, y + R * .25, R * .62, R * .82, 0, 0, 6.283));
+    fill("#7dffa8", () => { g.moveTo(x, y - R * .5); g.quadraticCurveTo(x - R * .9, y - R * 1.3, x - R * .2, y - R * 1.45); g.quadraticCurveTo(x - R * .05, y - R * .9, x, y - R * .5); });
+    fill("#4cc46a", () => { g.moveTo(x, y - R * .5); g.quadraticCurveTo(x + R * .8, y - R * 1.1, x + R * .3, y - R * 1.3); g.quadraticCurveTo(x + R * .1, y - R * .85, x, y - R * .5); });
+    g.restore(); return { x, y: y + R * .15, s: .85, ink: "#fff" };
+  }
+  if (glyph === "gather") {
+    fill("#4ff0ff", () => { g.moveTo(x - R * 1.15, y - R * .2); g.lineTo(x + R * 1.15, y - R * .2); g.quadraticCurveTo(x + R * 1.05, y + R * 1.05, x, y + R * 1.05); g.quadraticCurveTo(x - R * 1.05, y + R * 1.05, x - R * 1.15, y - R * .2); });
+    for (const [dx, dy, r] of [[-.55, -.75, .16], [.1, -1.05, .2], [.6, -.65, .14], [-.15, -1.45, .12]]) fill("#ffe600", () => g.arc(x + dx * R, y + dy * R, r * R, 0, 6.283));
+    g.restore(); return { x, y: y + R * .35, s: .85, ink: "#fff" };
+  }
+  if (glyph === "prune") {
+    fill("#ff8f3a", () => { g.moveTo(x - R * 1.15, y - R * 1); g.lineTo(x + R * 1.15, y - R * 1); g.lineTo(x + R * .22, y + R * .35); g.lineTo(x + R * .22, y + R * 1.1); g.lineTo(x - R * .22, y + R * 1.1); g.lineTo(x - R * .22, y + R * .35); });
+    g.restore(); return { x, y: y - R * .45, s: .85, ink: "#fff" };
+  }
+  if (glyph === "fit") { // a vector: a thick shaft from its origin, a broad head, so it reads as an arrow even as a cloud of dots
+    g.strokeStyle = "#c6a0ff"; g.lineWidth = R * .34; g.beginPath(); g.moveTo(x - R * .85, y + R * .85); g.lineTo(x + R * .35, y - R * .35); g.stroke();
+    fill("#c6a0ff", () => { g.moveTo(x + R * 1.05, y - R * 1.05); g.lineTo(x - R * .05, y - R * .75); g.lineTo(x + R * .75, y + R * .05); });
+    fill("#ffe600", () => g.arc(x - R * .85, y + R * .85, R * .24, 0, 6.283));
+    g.restore(); return { x: x - R * .1, y: y + R * .1, s: .75, ink: "#fff" };
+  }
+  // steer: a ship's wheel
+  g.strokeStyle = "#ffe600"; g.lineWidth = R * .26; g.beginPath(); g.arc(x, y, R * .82, 0, 6.283); g.stroke();
+  g.lineWidth = R * .16; for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; g.beginPath(); g.moveTo(x + Math.cos(a) * R * .3, y + Math.sin(a) * R * .3); g.lineTo(x + Math.cos(a) * R * 1.25, y + Math.sin(a) * R * 1.25); g.stroke(); }
+  fill("#ffe600", () => g.arc(x, y, R * .42, 0, 6.283));
+  g.restore(); return { x, y, s: .8, ink: "#000" };
+}

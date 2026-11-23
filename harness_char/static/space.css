@@ -1398,7 +1398,7 @@ body:has(.st) .sp-ear { position: fixed; z-index: 70; }
 /* the reply as an LED dot-matrix: the real text, in the mono face, seen through a fine grid of round dots, so every letter is made of even dots and still reads */
 .sp-web .sw-say .sw-ink { filter: none !important; }
 .sp-web .sw-say .sw-ink p { font-family: var(--mono) !important; font-weight: 700 !important; letter-spacing: .02em; line-height: 1.45; color: #f4f6fb !important; text-shadow: none !important;
-  -webkit-mask-image: radial-gradient(circle, #000 1.05px, transparent 1.3px); mask-image: radial-gradient(circle, #000 1.05px, transparent 1.3px); -webkit-mask-size: 3px 3px; mask-size: 3px 3px; }
+  -webkit-mask-image: radial-gradient(circle, #000 .8px, transparent 1.05px); mask-image: radial-gradient(circle, #000 .8px, transparent 1.05px); -webkit-mask-size: 2px 2px; mask-size: 2px 2px; } /* a 2px grid: still dots, fine enough that a 1x screen reads every letter */
 /* nothing breaks the moment while it replies: the bars and the hint step away like the panels; the reply's tags are faint mono words, not pills */
 .sp-web > .sw-top, .sp-web > .sw-hint { transition: opacity .45s ease, visibility 0s; }
 .sp-web.sw-replying > .sw-top, .sp-web.sw-replying > .sw-hint { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .45s ease, visibility 0s .45s; }
@@ -1573,3 +1573,26 @@ body:has(.st) .sp-ear { position: fixed; z-index: 70; }
 .sp-mesh-modal .sp-steer-read { font: 12px/1.5 var(--mono); color: var(--sig); } .sp-mesh-modal .sp-steer-bad { padding: 0; margin-top: 8px; }
 .sp-mesh-modal .sp-steer-out .sp-steer-hint { padding: 0; color: rgb(255 255 255 / .55); }
 .sp-mesh-modal footer { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* /pipeline: the stages as a strip over the mesh, in its own language; yellow is the stage it is at, white what is done */
+.sp-pipe { --sig: #ffe600; --hair: rgb(255 255 255 / .16); position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 30;
+  width: min(760px, calc(100% - 32px)); background: rgb(0 0 0 / .78); border: 1px solid transparent; font-family: var(--mono, ui-monospace, monospace); color: #fff; }
+/* the sphere's own dots draw this box, its frame and its stage rules (web3d.js, [data-dots]); the words come in once the dots have landed */
+.sp-pipe > * { animation: sp-pipe-in .5s .55s both; } @keyframes sp-pipe-in { from { opacity: 0; } }
+.sp-pipe header, .sp-pipe-stages, .sp-pipe-stage button { border-color: transparent !important; }
+@media (prefers-reduced-motion: reduce) { .sp-pipe > * { animation: none; } }
+.sp-pipe header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--hair); font: 10px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: rgb(255 255 255 / .55); }
+.sp-pipe header span { margin-right: auto; }
+.sp-pipe :is(.sp-pipe-play, .sp-pipe-x, .sp-pipe-act) { border-radius: 0; background: none; border: 1px solid var(--hair); color: rgb(255 255 255 / .85); font: 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; padding: 7px 10px; cursor: pointer; }
+.sp-pipe :is(.sp-pipe-play, .sp-pipe-x, .sp-pipe-act):is(:hover, :focus-visible) { color: #fff; border-color: #fff; outline: 0; }
+.sp-pipe-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--hair); }
+.sp-pipe-stage button { width: 100%; display: grid; gap: 6px; text-align: left; padding: 12px 14px; background: none; border: 0; border-right: 1px solid var(--hair); color: rgb(255 255 255 / .45); cursor: pointer; position: relative; }
+.sp-pipe-stage:last-child button { border-right: 0; }
+.sp-pipe-stage small { font: 9px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; } .sp-pipe-stage b { font: 400 15px/1 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+.sp-pipe-stage.done button { color: #fff; } .sp-pipe-stage.now button { color: var(--sig); }
+.sp-pipe-stage.on button::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--sig); }
+.sp-pipe-stage button:focus-visible { outline: 1px solid var(--sig); outline-offset: -1px; }
+.sp-pipe-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 14px; font: 11px/1.5 var(--mono); }
+.sp-pipe-detail p { margin: 0; flex: 1 1 260px; color: rgb(255 255 255 / .75); }
+.sp-pipe-detail ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--sig); }
+@media (max-width: 560px) { .sp-pipe-stages { grid-template-columns: repeat(5, minmax(0, 1fr)); } .sp-pipe-stage button { padding: 10px 6px; } .sp-pipe-stage b { font-size: 11px; } .sp-pipe-stage small { font-size: 8px; letter-spacing: .06em; } }

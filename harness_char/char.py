@@ -529,6 +529,51 @@ def steer_panel() -> dict[str, Any]:
     return {"model": model, "steerable": llm.is_steer(model), "vectors": out, "models": [m for m in llm.model_status(s).get("models", []) if llm.is_steer(m)]}
 
 
+# The pipeline a character goes through, in order: each stage reads its own rows, so /pipeline shows where this character really is.
+# layer: the mesh layer its particles stream in from; glyph: the shape Dot takes for it (web3d.js draws it).
+PIPELINE = [("seed", "Seed", "Who it is: the persona sheet you set with become.", "trait", "seed"),
+            ("gather", "Gather", "Learning cycles: it researches and writes notes.", "question", "gather"),
+            ("prune", "Prune", "A checker keeps the notes that hold up and drops the rest.", "note", "prune"),
+            ("fit", "Fit", "Steering vectors fitted from what it kept: its world, the truth, its manner, the harness facts.", "name", "fit"),
+            ("steer", "Steer", "It runs steered by those vectors, and keeps learning.", "chat", "steer")]
+
+
+def pipeline() -> dict[str, Any]:
+    """Each stage of the pipeline with what it has done for the live character, and which one it is at now (the first not done)."""
+    from shared import steer as steering
+    st, p = _start(), get_profile()
+    con = db.connect()
+    n = lambda sql, *a: con.execute(sql, (st, *a)).fetchone()[0]
+    notes = n("SELECT COUNT(*) FROM char_memories WHERE source = 'reflection' AND id > ?")
+    questions = n("SELECT COUNT(*) FROM char_memories WHERE source = 'question' AND id > ?")
+    cycles = n("SELECT COUNT(*) FROM char_memories WHERE title LIKE 'Cycle: %' AND id > ?")
+    kept = n("SELECT COUNT(*) FROM char_memories WHERE title LIKE 'Checked: %' AND content = 'keep' AND id > ?")
+    dropped = n("SELECT COUNT(*) FROM char_memories WHERE title LIKE 'Checked: %' AND content = 'drop' AND id > ?")
+    sheet = n("SELECT COUNT(*) FROM char_memories WHERE source = 'sheet' AND title NOT LIKE '%:%' AND id > ?")
+    pushes = n("SELECT COUNT(*) FROM char_memories WHERE title LIKE 'Push: persona-%' AND id > ?")
+    runs = [json.loads(r[0]) for r in con.execute("SELECT content FROM char_memories WHERE title = 'Steer' AND id > ?", (st,))]
+    con.close()
+    world, truth = {r.get("concept") for r in runs} - {None, ""}, {r.get("truth") for r in runs} - {None, ""}
+    facts = len(steering.fact_concepts(fit_missing=False))
+    steered = sum(1 for r in runs if r.get("eps"))
+    directions = sum(1 for k, v in dials().items() if k.startswith("dir-") and v.get("eps"))
+    did = {"seed": (bool(p.get("persona")), [f"{p['name']}", f"{sheet} sheet lines"]),
+           "gather": (notes > 0, [f"{cycles} cycles", f"{notes} notes", f"{questions} questions"]),
+           "prune": (kept + dropped > 0, [f"{kept} kept", f"{dropped} dropped"]),
+           "fit": (bool(world or pushes or facts), [f"world {'yes' if world else 'no'}", f"truth {'yes' if truth else 'no'}", f"{facts} facts", f"persona {'yes' if pushes else 'no'}"]),
+           "steer": (steered > 0, [f"{steered} steered cycles", f"{directions} direction{'' if directions == 1 else 's'} on"])}
+    out, now = [], None
+    for key, name, about, layer, glyph in PIPELINE:
+        done, counts = did[key]
+        if not done and now is None:
+            now = key
+        out.append({"key": key, "name": name, "about": about, "layer": layer, "glyph": glyph, "done": done, "counts": counts})
+    now = now or "steer"  # all done: it lives in the last stage, steered and learning
+    for x in out:
+        x["state"] = "now" if x["key"] == now else "done" if x["done"] else "todo"
+    return {"who": p["name"], "now": now, "stages": out}
+
+
 def add_direction(words: str) -> dict[str, Any]:
     """Fit a direction from your words on the chat engine (it loads first: one model in memory) and switch it on gently."""
     from shared import steer as steering
@@ -1948,6 +1993,28 @@ def _missed_names(asked: str, who: str) -> list[str]:
         if 2 <= len(x) <= 40 and len(x.split()) <= 4 and x.lower() in asked.lower() and x.lower() not in mine | {"you", "i", "me", "it", "none"} and x.lower() not in [o.lower() for o in out]:
             out.append(x)
     return out[:3]
+
+
+FEEDBACK = re.compile(r"^\W*(?:(?:please|pls|ok|okay|and|also|hey)[\s,]+)*(?:don'?t|dont|do not|stop|never|quit|no more|always|avoid)\b(?!\s+(?:worry|mind|know|care|be sorry)\b)", re.I)  # "don't say ()", "stop narrating": how it should talk from now on
+
+
+def keep_feedback(text: str) -> bool:
+    """Feedback said in chat ("don't say ()", "always answer short") becomes a standing instruction, as an answer to its own question does:
+    in every reply prompt from now on, listed with the others, removable. A question or a greeting is not feedback."""
+    t = text.strip()
+    if not FEEDBACK.search(t) or t.endswith("?") or len(t.split()) < 2:
+        return False
+    return add_instruction(t, "feedback")
+
+
+def add_instruction(text: str, how: str = "rule") -> bool:
+    """A standing instruction, kept once: from feedback in chat, or a rule's "tell it ..."."""
+    t = text.strip()
+    if not t or any(i["text"].lower() == t[:300].lower() for i in instructions()):
+        return False
+    add_memory(f"Instruction: {t}"[:80], t[:300], source="sheet")
+    _engine("correction", "ok", f"{how}: {t[:70]}")
+    return True
 
 
 def answer_correction(text: str) -> dict[str, Any]:
@@ -3400,6 +3467,8 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
         refs = chibi.find_refs(prof["name"], prof["persona"])
         direct = "Here are some I found. Pick one and I'll pour myself into it." if refs else "I couldn't find any pictures just now. The image search didn't answer."
         refs_card = {"kind": "chibi", "refs": refs} if refs else None
+    if direct is None and not become_match and not rules and outfit is None:
+        keep_feedback(text)  # it answers as usual, already under the new instruction
     adapted = None  # "talk more Shakespearean", "find yourself a new look": it decides how to change itself
     if direct is None and not become_match and not rules and outfit is None and (adapted := adapt(text)):
         if adapted.get("event"):
@@ -3577,6 +3646,11 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
     ASK_WAY = "My curiosity just reached its threshold, so I will rest. Do you want me to learn something in this direction? Tell me how to grow, and it becomes part of who I am."
     if up:
         final_reply = f"{final_reply} {ASK_WAY if up == 'SLEEP' else up}".strip()
+
+    if final_reply and not direct:  # rules on what it says read its reply, as the others read your message
+        heard = [f for f in space.measure(final_reply, of="it") if f.get("var", 0) > start]
+        space.act(heard)
+        all_events += heard
 
     # 9. Record turns
     con = db.connect()

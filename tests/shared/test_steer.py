@@ -227,3 +227,12 @@ def test_a_direction_is_fitted_from_balanced_passages_and_rides_the_middle_band(
     z = steer.vectors(c)
     assert tuple(z["band"]) == steer.MEAN_BAND and z["v"][3] @ np.ones(8) > 0  # points toward the sea
     assert steer.direction_concept("the sea", passages=lambda p: 1 / 0) == c  # its words name it: reused, nothing written again
+
+
+def test_every_mlx_call_runs_on_one_thread():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    name = steer._on_mlx(lambda: threading.current_thread().name)
+    with ThreadPoolExecutor(3) as ex:
+        names = set(ex.map(lambda _: name(), range(6)))
+    assert len(names) == 1 and names.pop().startswith("mlx")

@@ -671,3 +671,28 @@ def test_a_rule_can_steer_the_model_toward_words(monkeypatch) -> None:
     monkeypatch.setattr(char, "add_direction", lambda w: (_ for _ in ()).throw(ValueError("steering needs an MLX engine")))
     with pytest.raises(RuntimeError, match="MLX"):  # a rule's failure is a RuntimeError: the event carries it, nothing crashes
         space.steer("the sea")
+
+
+def test_a_rule_on_its_replies_tells_it_an_instruction(monkeypatch) -> None:
+    from harness_char import char
+    ask = "count ( in its replies, when it reaches 5 tell it don't say ()"
+    raw = {"name": "brackets", "kind": "count", "pattern": "(", "past": 5, "past_say": "don't say ()"}
+    v = space.fold([space.clean_var(raw)], ask)[0]
+    assert (v["pattern"], v["act"], v["act_arg"], v["act_on"], v["past_say"]) == (r"\(", "tell", "don't say ()", "past", "")
+    v["of"] = "it" if space.ITS.search(ask) else "you"
+    saved = space.add_var(v)
+    assert saved["of"] == "it" and "in its replies" in space.define(saved) and "tell it “don't say ()”" in space.define(saved)
+    assert space.measure("(((((( you typed brackets") == []  # your messages do not move it
+    assert next(x for x in space.variables() if x["id"] == saved["id"])["value"] == 0
+    fired = space.measure("(I pause.) (I frown.) (I sigh.) (I look.) (I go.) (I stop.)", of="it")
+    assert [f["act"] for f in fired] == ["tell"]
+    space.act(fired)
+    assert fired[0]["told"] == "don't say ()" and [i["text"] for i in char.instructions()] == ["don't say ()"]
+
+
+def test_what_a_reply_rule_counts_is_read_exactly() -> None:
+    m = space.COUNTED.search("count ( in its replies, when it reaches 5 tell it don't say ()")
+    assert m and m.group(1) == "("
+    assert space.COUNTED.search("count sir in your answers").group(1) == "sir"
+def test_a_symbol_rule_reads_plainly():
+    assert space.define({"kind": "count", "pattern": r"\(", "of": "it", "name": "brackets"}).startswith("Counts “(” in its replies")

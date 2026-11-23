@@ -67,6 +67,7 @@ async function renderSpace(base = "/space") {
     { name: "/proactive", does: "Mode proactive: it learns, and tells you what it found.", run: () => setMode("proactive") },
     { name: "/learn", also: ["/learn-more"], does: "Turn learn mode on or off.", run: () => toggleLearnMode() },
     { name: "/steer", also: ["/steer-mode"], does: base === "/char" ? "Open steering: what pushes its thoughts, and how hard." : "Open the steer studio.", run: () => base === "/char" ? openVectors() : openSteerStudio() },
+    { name: "/pipeline", also: ["/stages"], does: "See where it is: seed, gather, prune, fit, steer. It turns into each stage in turn.", run: () => openPipeline() },
     { name: "/rules", does: "Teach it a word rule: when I say X, it does Y.", run: () => openSteerStudio() },
     { name: "/verse", does: "Go to the verse: every persona around the model.", run: () => { location.hash = "#verse"; } },
     { name: "/follow-me", also: ["/follow"], does: "It gathers its mind up, swallows the chat box and follows your cursor with a new one.", run: () => web?.follow(true) },
@@ -1399,6 +1400,37 @@ async function renderSpace(base = "/space") {
     modal.addEventListener("keydown", (e) => { if (e.key === "Escape") modal.remove(); });
     modal.addEventListener("pointerdown", (e) => { if (e.target === modal) modal.remove(); });
     root.append(modal); refresh(); word.focus();
+  }
+
+  // /pipeline: the stages a character goes through, read from its own rows (/char/pipeline). Play walks them: Dot takes each stage's shape
+  // while that stage's part of the mesh streams into it, and it ends on the stage it is at now. Closing gives it its own body back.
+  async function openPipeline() {
+    const open = root.querySelector(".sp-pipe"); if (open) return open.close?.(); // /pipeline again shuts it
+    let d; try { d = await api("/char/pipeline"); } catch { return; }
+    const own = web?.form?.(), STEP_MS = 2800;
+    let at = d.now, playing = 0;
+    const chips = h("ol", { class: "sp-pipe-stages" }), detail = h("div", { class: "sp-pipe-detail", "aria-live": "polite" });
+    const ACT = { seed: ["Become someone", () => { closePipe(); fill("become "); }], gather: ["Run a step", () => web?.step?.() ?? learnOne(true)],
+      prune: ["See what it kept", () => openMind()], fit: ["Refit vectors", async () => { detail.querySelector("button").disabled = true; detail.querySelector("button").textContent = "Fitting…";
+        try { await api("/char/steer/fit", { method: "POST", body: "{}" }); d = await api("/char/pipeline"); } catch { /* the stage shows what it has */ } show(at); }],
+      steer: ["Open steering", () => openVectors()] };
+    function show(key, morph = true) {
+      at = key; const x = d.stages.find((s) => s.key === key);
+      chips.replaceChildren(...d.stages.map((s, i) => h("li", { class: `sp-pipe-stage ${s.state}${s.key === key ? " on" : ""}`, "data-dots": "" },
+        h("button", { type: "button", "aria-current": s.key === key ? "step" : null, onclick: () => { playing++; show(s.key); } },
+          h("small", {}, `${String(i + 1).padStart(2, "0")} · ${s.state === "now" ? "now" : s.done ? "done" : "to do"}`), h("b", {}, s.name)))));
+      const [label, run] = ACT[key];
+      detail.replaceChildren(h("p", {}, x.about), h("ul", {}, ...x.counts.map((c) => h("li", {}, c))), h("button", { type: "button", class: "sp-pipe-act", onclick: run }, label));
+      if (morph && web?.reform) { web.reform({ glyph: x.glyph, name: x.name }); web.stream(x.layer, Math.round(STEP_MS / 16)); }
+    }
+    async function play() { const me = ++playing; for (const s of d.stages) { if (me !== playing || !pipe.isConnected) return; show(s.key); await wait(STEP_MS); } if (me === playing) show(d.now); }
+    function closePipe() { playing++; root.querySelector(".sp-pipe")?.remove(); web?.stream?.(null); if (own) web?.reform?.(own); }
+    const pipe = h("section", { class: "sp-pipe", "aria-label": `${d.who}'s pipeline` },
+      h("header", { "data-dots": "" }, h("span", {}, `${d.who} · pipeline`), h("button", { type: "button", class: "sp-pipe-play", onclick: () => play() }, "▶ Play"),
+        h("button", { type: "button", class: "sp-pipe-x", "aria-label": "Close the pipeline", onclick: closePipe }, "✕")),
+      chips, detail);
+    pipe.close = closePipe; pipe.addEventListener("keydown", (e) => { if (e.key === "Escape") closePipe(); });
+    root.append(pipe); show(at, false); play();
   }
 
   // Steering (/char): every vector that pushes its replies, a slider each in the range the server gives, and a box that fits a new one

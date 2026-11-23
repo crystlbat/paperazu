@@ -103,6 +103,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
     if (!growTo) agents = agents.filter((a) => Math.hypot(a.x - cx, a.y - cy) > 6);
   }
   let form = null, formOf = "", cb = 0; // its chibi form: the live persona's look from /char/chibi, and how far it has morphed into it
+  let stream = null; // /pipeline: {layer, until}, the mesh layer whose nodes send particles into Dot, and until which tick
   let eyeTask = null, grow = 0, growTo = 0, detached = false, learning = false, lift = 1, yaw = .5, pitch = -.45, drag = null, moved = 0, tick = 0, ptr = null, ex = 0, ey = 0, happy = 0, blinkAt = 120, talk = 0, morph = 0, slab = null, wet = 1, px = 0, py = 0, busy = false, lit = -1, litT = 0, sparks = [], rings = [], gulp = [];
   const hash = (t) => [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
   function fit() { const d = devicePixelRatio || 1; W = root.clientWidth; H = root.clientHeight; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); K = Math.max(.4, Math.min(W / (2.2 * RS + 160), (H - 150) / (2.3 * RS), 1.6)); cx = W / 2; cy = 56 + (H - 150) / 2; bcx = cx; bK = K; } // the sphere sits between the top bar and the hint and input, clear of both
@@ -411,9 +412,12 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       else if (k === 0 && Math.abs(du) / (row[key(p[1])] || 1) > .62 && p[1] < hip + .03) { id[i] = 1 + side; w[i] = 1; } }); // an arm held close: the body's outer edge
     return { id, w, hip, bot, piv: [null, [uc - shW * .55, sh], [uc + shW * .55, sh], [uc - hipW * .45, hip], [uc + hipW * .45, hip]] };
   }
-  function makeCloud() {
-    const pic = !!form.silhouette, S = pic ? 330 : 180, OR = pic ? 82 : 44, ox = S / 2, oy = S * .56, oc = document.createElement("canvas"); oc.width = oc.height = S; const og = oc.getContext("2d", { willReadFrequently: true });
-    const face = form.silhouette ? drawFlat(og, ox, oy, OR, form) : drawChibi(og, ox, oy, OR, form, tint, 1, 0, 1); if (!face) return null; // a picture keeps its own colours
+  const BALLS = new Map(); function ball(c) { // each dot of its body is round, flat and soft-edged like the shell's dots: no gloss, no outline
+    let b = BALLS.get(c); if (b) return b; if (BALLS.size > 800) BALLS.clear(); b = document.createElement("canvas"); b.width = b.height = 16; const x = b.getContext("2d"), gr = x.createRadialGradient(8, 8, 0, 8, 8, 8);
+    gr.addColorStop(0, c); gr.addColorStop(.6, c); gr.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = gr; x.fillRect(0, 0, 16, 16); BALLS.set(c, b); return b; }
+  function makeCloud(f = 1) { // f: how much finer than the base raster, so a big Dot is sampled at the size it is shown
+    const pic = !!form.silhouette, S = Math.round((pic ? 330 : 180) * f), OR = (pic ? 82 : 44) * f, ox = S / 2, oy = S * .56, oc = document.createElement("canvas"); oc.width = oc.height = S; const og = oc.getContext("2d", { willReadFrequently: true });
+    const face = form.glyph ? drawGlyph(og, ox, oy, OR, form.glyph) : form.silhouette ? drawFlat(og, ox, oy, OR, form) : drawChibi(og, ox, oy, OR, form, tint, 1, 0, 1); if (!face) return null; // a stage of /pipeline is a shape, not a body // a picture keeps its own colours
     const px = og.getImageData(0, 0, S, S).data, A = (x, y) => x < 0 || y < 0 || x >= S || y >= S ? 0 : px[(y * S + x) * 4 + 3];
     const pts = [], step = 2; let fz = 0, fd = 1e9;
     let G = 1; if (pic) { let sum = 0, n = 0; for (let j = 3; j < px.length; j += 16) if (px[j] > 60) { sum += Math.max(px[j - 3], px[j - 2], px[j - 1]); n++; } G = Math.min(2.2, Math.max(1, 130 / (sum / Math.max(1, n)))); } // a dark picture is lit as a whole, so its darks stay darker than its lights
@@ -437,15 +441,15 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const q = Math.hypot(x - R2 + .5, y - R2 + .5) / R2, o = (y * n + x) * 4; for (let k = 0; k < 3; k++) d[o + k] = Math.max(0, Math.min(255, (d[o + k] * G - 128) * 1.25 + 142)); d[o + 3] *= Math.max(0, Math.min(1, (1 - q) / .3)); }
       [[0, 0], [1, 0], [0, -1]].forEach(([a, b], m) => pts.push([(e.x + a * e.r - ox) / OR, (e.y + b * e.r - oy) / OR, fz - .03, "#000", 0, 2, [0, 0, 0], j * 3 + m]));
       const cols = []; for (let o = 0; o < d.length; o += 4) cols.push(`rgb(${d[o]},${d[o + 1]},${d[o + 2]})`); return { d, n, R2, r: e.r, cols }; }) : null;
-    const rig = pts.length > 20 ? autoRig(pts, (face.y - oy) / OR) : null;
+    const rig = pts.length > 20 && !form.glyph ? autoRig(pts, (face.y - oy) / OR) : null; // a shape has no arms and legs to swing
     const eyes = face.eyes ? face.eyes.map((e) => [(e.x - ox) / OR, (e.y - oy) / OR, e.r / OR]) : null; // marked eyes, in the body's own units
-    return pts.length > 20 ? { pts, pic, rig, eyes, eyeImg, face: [(face.x - ox) / OR, (face.y - oy) / OR, face.s, fz] } : null;
+    return pts.length > 20 ? { pts, pic, rig, eyes, eyeImg, gap: step / OR, f, face: [(face.x - ox) / OR, (face.y - oy) / OR, face.s, fz] } : null;
   }
   // the chibi lives the loop, as a little film: it LOOKS round the mesh (a scan line and its eyes pass over a few nodes), DECIDES (the line locks on one),
   // MEDITATES (it shrinks into a mini chibi, eyes closed, breathing, and nearby nodes condense into data dots that fly into it: its sense of the data),
   // TRAVELS as the mini chibi, LANDS on the chosen node with a little bounce (the rest of the mesh steps back), WORKS there, comes home,
   // and POPS back to full size with a silly overshoot and wobble; the nodes it took from grow back after
-  let immerse = false, eyeHit = null, boxE = 0, lastBox = null; const setImmerse = (v) => { immerse = v; root.classList.toggle("sw-immerse", v); };
+  let immerse = false, eyeHit = null, boxE = 0, lastBox = null, lastRules = []; const setImmerse = (v) => { immerse = v; root.classList.toggle("sw-immerse", v); };
   let trip = null, nextTrip = 300, built = -1e9, gaze = null, tripF = -1;
   const ease = (p) => p <= 0 ? 0 : p >= 1 ? 1 : p < .5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2, TSYS = { plan: 2, question: 1, note: 0, name: 3 }, cl = (p) => Math.max(0, Math.min(1, p));
   const LOOK = 80, DEC = 50, MED = 180, GO = 110, LAND = 45, WORK = 270, BACK = 110, POP = 100, SM = .34;
@@ -551,7 +555,9 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
   function dotChibi(x, y, R, k, t, alpha) {
     const zg = Math.min(1.5, Math.sqrt(Math.max(1, zoom))); R *= zg / Math.max(1, zoom); // zooming in opens up the mind around it; Dot itself grows only a little, to 1.5x at most
     if (zt > 1.7 && !zoomSaid) { zoomSaid = true; want = "bow"; } else if (zt < 1.3) zoomSaid = false; // you came in close: it waves hello
-    if ((cloudOf !== form || cloudT !== tint) && tick > cloudTry) { const nc = makeCloud(); cloudTry = tick + 60; if (nc) { if (cloud) { nc.from = cloud; nc.from.from = null; nc.t0 = tick; built = Math.min(built, tick - 400); } else built = tick; cloud = nc; cloudOf = form; cloudT = tint; } } // a new form: the old one's dots flow into it // a poured picture may still be loading: try again in a second
+    const fine = Math.max(1, Math.min(form?.silhouette ? 1.6 : 2.4, Math.round(R / (form?.silhouette ? 82 : 44) / 1.15 * 4) / 4)); // a big window or a zoom: a finer cloud, so it stays a body of fine dots, not a few big specks
+    if (cloud && cloudOf === form && cloudT === tint && cloud.f !== fine && tick > cloudTry && !cloud.from) { const nc = makeCloud(fine); cloudTry = tick + 60; if (nc) { nc.t0 = cloud.t0; cloud = nc; } } // same form, new size: swap in place, no morph
+    if ((cloudOf !== form || cloudT !== tint) && tick > cloudTry) { const nc = makeCloud(fine); cloudTry = tick + 60; if (nc) { if (cloud) { nc.from = cloud; nc.from.from = null; nc.t0 = tick; built = Math.min(built, tick - 400); } else built = tick; cloud = nc; cloudOf = form; cloudT = tint; } } // a new form: the old one's dots flow into it // a poured picture may still be loading: try again in a second
     gaze = null; if (!cloud) return { x, y, s: 1, ink: "#fff" };
     // it lives in the mind, not on a stand: between trips it wanders through it in 3D, nearer and further, turning to face where it goes
     if (!trip && !still && lay < .01) roamT++;
@@ -699,8 +705,8 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       if (asm < 1.6 && N && !still) { const a = ease(asm * 1.4 - del * .4), src = proj[(i * 7919) % N]; if (src) { qx = src.x + (qx - src.x) * a; qy = src.y + (qy - src.y) * a; } } // born out of the mesh: each dot flies in from a node
       if (ej !== undefined) { eyeQ[ej] = [qx, qy]; return; } // an eye's anchor: where its cut-out goes
       const lit = (workE > .05 || ph === "work") && Math.sin(v * 5 - tick * .08 + phs * .2) > .6, eaten = eatC && i % 7 < trip.ate ? eatC[i % 7] : null; // a wave of the working colour runs through it; flecks of what it took in ride in it
-      g.globalAlpha = alpha * k * (rim ? 1 : Z < 0 ? (cloud.pic ? .82 + .18 * folE : .8 + .2 * folE) : cloud.pic ? .1 : .22) * (still || cloud.pic ? 1 : .85 + .15 * Math.sin(t * 1.5 + phs)); { const fs = lit ? tc : eaten || c; if (fs !== lastFs) { g.fillStyle = fs; lastFs = fs; } }
-      const d = (rim ? (cloud.pic ? 1.2 : 2.2) : Z < 0 ? (cloud.pic ? 1.15 : 1.6) : 1.1) * (.72 + .28 * Math.min(1, C[2])) * (1 + .3 * folE) * zg; g.fillRect(qx - d / 2, qy - d / 2, d, d); }); // following you, small: bigger, solider dots keep it crisp
+      g.globalAlpha = alpha * k * (rim ? 1 : Z < 0 ? (cloud.pic ? .82 + .18 * folE : .8 + .2 * folE) : cloud.pic ? .1 : .22) * (still || cloud.pic ? 1 : .85 + .15 * Math.sin(t * 1.5 + phs)); const fs = lit ? tc : eaten || c; if (fs !== lastFs) { g.fillStyle = fs; lastFs = fs; }
+      const d = (rim ? (cloud.pic ? 1.2 : 2.2) : Z < 0 ? (cloud.pic ? 1.15 : 1.6) : 1.1) * (.72 + .28 * Math.min(1, C[2])) * (1 + .3 * folE) * zg, gp = cloud.gap * sc * s * .8, dd = Math.min(Math.max(d, gp), 3 * zg); if (dd < 1.6) g.fillRect(qx - dd / 2, qy - dd / 2, dd, dd); else g.drawImage(ball(fs), qx - dd / 2, qy - dd / 2, dd, dd); }); // grown large, each dot grows a little with its spacing but leaves a gap: a body of round dots you can see through, not a solid print // following you, small: bigger, solider dots keep it crisp
     if (cloud.eyeImg && eyeQ.length === 6 && !mo && ballE < .05) cloud.eyeImg.forEach((E, j) => { const a0 = eyeQ[j * 3], ax = eyeQ[j * 3 + 1], ay = eyeQ[j * 3 + 2], BIG = 1.2, ux = [(ax[0] - a0[0]) / E.r * BIG, (ax[1] - a0[1]) / E.r * BIG], uy = [(a0[0] - ay[0]) / E.r * BIG, (a0[1] - ay[1]) / E.r * BIG];
       const pitch = 1.6 * Math.max(1, zg), st = pitch / Math.max(.2, Math.hypot(ux[0], ux[1])), dsz = 1.1 * Math.max(1, zg), L = lids[j], r = E.r, af = L.arch > 0 ? L.arch / Math.max(L.k, .001) : 0, A = alpha * k * (asm < 1.6 && !still ? cl(asm - .6) : 1); // picture pixels, sampled a screen dot apart
       for (let dy = -E.R2, row = 0; dy <= E.R2; dy += st * .866, row++) for (let dx0 = -E.R2; dx0 <= E.R2; dx0 += st) { const dx = dx0 + (row % 2) * st / 2; // a staggered grid of dots, like a halftone, not squares
@@ -772,14 +778,18 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       const tintOf = (i) => { const c = SHELLPAL[i]; return `rgb(${c.map((x) => Math.round(255 + (x - 255) * sat)).join(",")})`; }, PAL = SHELLPAL.map((_, i) => tintOf(i)); // washed toward white at rest
       const amp = still ? 0 : .012 + .014 * workE, bt = tick * .006; // a slow swell and a fine ripple over it: soothing, never a shake
       // a node's card open: the shell's dots pour out of the sphere and lay themselves into the card's box, its border bright; closed, they flow home
-      const boxEl = !note.hidden ? note : stage; boxE += ((boxEl ? 1 : 0) - boxE) * (still ? 1 : .035); if (boxEl) lastBox = boxEl.getBoundingClientRect(); const nr = boxE > .002 ? lastBox : null, cr = nr && cv.getBoundingClientRect(); // closed, it measures nothing: the dots flow home from where the card was
+      const boxEl = !note.hidden ? note : stage || root.querySelector(".sp-pipe"); boxE += ((boxEl ? 1 : 0) - boxE) * (still ? 1 : .035);
+      if (boxEl) { lastBox = boxEl.getBoundingClientRect(); lastRules = [...boxEl.querySelectorAll("[data-dots]")].map((e) => e.getBoundingClientRect()); } // the box's inner rules, drawn in dots too: the pipeline's stage dividers
+      const nr = boxE > .002 ? lastBox : null, cr = nr && cv.getBoundingClientRect(); // closed, it measures nothing: the dots flow home from where the card was
       const bx0 = nr ? nr.left - cr.left : 0, by0 = nr ? nr.top - cr.top : 0, cols = nr ? Math.max(1, nr.width / 5 | 0) : 1, rows = nr ? Math.max(1, nr.height / 5 | 0) : 1, cells = cols * rows; let k = 0;
+      const rule = new Uint8Array(nr ? cells : 0); if (nr) for (const q of lastRules) { const c0 = Math.round((q.left - nr.left) / 5), c1 = Math.round((q.right - nr.left) / 5) - 1, r0 = Math.round((q.top - nr.top) / 5), r1 = Math.round((q.bottom - nr.top) / 5) - 1; // each marked element's right and bottom edges
+        for (let x = Math.max(0, c0); x <= Math.min(cols - 1, c1); x++) if (r1 >= 0 && r1 < rows) rule[r1 * cols + x] = 1; for (let y = Math.max(0, r0); y <= Math.min(rows - 1, r1); y++) if (c1 >= 0 && c1 < cols) rule[y * cols + c1] = 1; }
       for (let r = 1; r < 100; r++) { const v = -1 + r / 50, rr = Math.sqrt(1 - v * v) * SR, n = Math.max(24, Math.round(380 * rr / SR)); // dense and faint: a veil of dots rather than a cage
         for (let j = 0; j < n; j++) { const a = j / n * 6.283 + r * .37, b = 1 + amp * (Math.sin(2 * a + v * 3 + bt) + .5 * Math.sin(3 * a - v * 2 - bt * 1.3) + .35 * Math.sin(9 * a + v * 11 + bt * 2.2));
           const q = P(Math.cos(a) * rr * b, v * SR * b, Math.sin(a) * rr * b), z = q.z / SR, d = z < 0 ? .9 + .8 * -z : .8;
           const w = a / 6.283 + v * .35 + flow, ci = ((w % 1 + 1) % 1) * 64 | 0, glow2 = .75 + .25 * Math.sin((a + v * 2) * 2 - tick * .01); g.fillStyle = PAL[ci];
           let al = (z < 0 ? .07 + .24 * -z : .045 - .028 * z) * glow2 * (1 + .4 * workE) * fade, qx = q.x, qy = q.y; k++;
-          if (nr) { const c = (k * 7919) % cells, cx2 = c % cols, cy2 = c / cols | 0, edge = cx2 === 0 || cy2 === 0 || cx2 === cols - 1 || cy2 === rows - 1, p = ease(cl(boxE * 1.7 - (k * .618 % 1) * .7)), tx = bx0 + cx2 * 5 + 2.5, ty = by0 + cy2 * 5 + 2.5;
+          if (nr) { const c = (k * 7919) % cells, cx2 = c % cols, cy2 = c / cols | 0, edge = cx2 === 0 || cy2 === 0 || cx2 === cols - 1 || cy2 === rows - 1 || rule[c], p = ease(cl(boxE * 1.7 - (k * .618 % 1) * .7)), tx = bx0 + cx2 * 5 + 2.5, ty = by0 + cy2 * 5 + 2.5;
             qx += (tx - qx) * p; qy += (ty - qy) * p - Math.sin(p * Math.PI) * 40; al += ((edge ? 1 : .12) * (k < cells * 1.2 ? 1 : .3) - al) * p; }
           g.globalAlpha = al; g.fillRect(qx - d / 2, qy - d / 2, d, d); } }
 
@@ -794,6 +804,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
     nodes.forEach((n, i) => { if (!show(n)) return; items.push({ z: proj[i].z, t: "n", n, q: proj[i], i }); });
     if (!quiet && !still && folE < .5) edges.slice(0, 120).forEach((e, k) => { const a = nodes[e[0]], b = nodes[e[1]]; if (!show(a) || !show(b)) return; const u = ((tick * .0035 + k * .618) % 1); // a signal running along every link, in the colour of where it starts
       const q = P(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u); items.push({ z: q.z, t: "p", q, c: colour(a), fade: Math.sin(u * Math.PI) }); });
+    if (stream && tick < stream.until && tick % 5 === 0) { const pool = nodes.filter((n) => n.layer === stream.layer && !hide.has(n.layer)), n = (pool.length ? pool : nodes)[Math.random() * (pool.length || nodes.length) | 0]; if (n) { n.flash = 30; sparks.push({ n, t: 0 }); } } // /pipeline: the stage's own part of the mesh streams into it
     sparks = sparks.filter((s) => (s.t += .028) < 1); for (const s of sparks) { const q = P(s.n.x * (1 - s.t), s.n.y * (1 - s.t), s.n.z * (1 - s.t)); items.push({ z: q.z, t: "p", q, big: 1 }); if (s.t > .96) rings.push(0); }
     if (!hide.has("var") && folE < .5) vars.forEach((v, i) => { const a = tick * (quiet ? .004 : .011) + i * 6.283 / vars.length, r = 185, q = P(r * Math.cos(a), r * Math.sin(a) * .35, r * Math.sin(a)); items.push({ z: q.z, t: "v", q, v }); });
     items.push({ z: 0, t: "dot" }); items.sort((a, b) => b.z - a.z); const labs = [];
@@ -836,7 +847,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
     for (const [k, S] of Object.entries(SHAPE)) { if (!S.n || hide.has(k) || lift < .6 || immerse || lay > .2) continue; const d = side[k]; // detached, the mind lies flat and its structures have no sides to label
       let best = null; nodes.forEach((n, i) => { if (n.layer === k && (!best || (proj[i].x - best.x) * d > 0)) best = proj[i]; }); if (best) out.push({ k, S, d, a: best, y: best.y }); }
     { const r0 = root.getBoundingClientRect(), box = (sel) => { const e = root.querySelector(sel)?.getBoundingClientRect(); return e && e.width ? [e.left - r0.left, e.top - r0.top, e.right - r0.left, e.bottom - r0.top] : null; };
-      labels.pan = [box(".sw-left"), box(".sw-right")]; } // the side panels the callouts keep clear of
+      labels.pan = [box(".sw-left"), box(".sw-right")]; labels.pipe = box(".sp-pipe"); } // the side panels the callouts keep clear of
     const clear = (y, d) => { const b = labels.pan[d > 0 ? 1 : 0]; return b && y > b[1] - 24 && y < b[3] + 24 ? (d > 0 ? b[0] - 12 : b[2] + 12) : (d > 0 ? W - 12 : 12); };
     g.font = "10px ui-monospace, monospace"; for (const c of out) c.need = Math.max(g.measureText(`00  ${LY[c.k].t.toUpperCase()}`).width * 1.15, g.measureText(c.S.sub).width) + 34;
     for (const c of out) { const b = labels.pan[c.d > 0 ? 1 : 0], lim = clear(c.y, c.d); // a panel in the way would push it over the sphere: drop it below the panel instead
@@ -851,6 +862,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       g.textAlign = c.d > 0 ? "left" : "right"; g.fillStyle = "#fff"; g.letterSpacing = "1.4px"; g.fillText(t, tx + c.d * 12, c.y); g.letterSpacing = "0px";
       g.globalAlpha = .6 * fade; g.fillText(c.S.sub, tx + c.d * 12, c.y + 13); }
     { const R = 92 * K; boxes.push([cx - R, cy - R * 1.1, cx + R, cy + R * 1.25]); if (lastDot && form) { const r = 80 * K * Math.min(1.5, Math.sqrt(Math.max(1, zoom))); boxes.push([lastDot[0] - r, lastDot[1] - r, lastDot[0] + r, lastDot[1] + r * 1.9]); } } // Dot's own space: no names over it
+    if (labels.pipe) { const b = labels.pipe; boxes.push([b[0] - 8, b[1] - 12, b[2] + 8, b[3] + 8]); } // the pipeline box: no names over it
     labs.sort((a, b) => b.pri - a.pri); let shown = 0;
     for (const L of labs) { if (shown >= MAX && !L.hover) break; const n = L.n, k = L.hover ? 60 : 26, txt = n.label.length > k ? `${n.label.slice(0, k - 1)}…` : n.label;
       g.font = `${n.kind === "idea" ? "italic " : ""}${L.hover ? 12 : 10}px ui-monospace, monospace`; const w = g.measureText(txt).width + 8, b = [L.x - w / 2, L.y - 7, L.x + w / 2, L.y + 7];
@@ -1382,6 +1394,6 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
   // the page always opens on the mesh, so you see it grow; the report is one click away
   markTint(); refresh(); frame();
   function expand(on = !growTo) { growTo = on ? 1 : 0; if (on) Object.keys(seen).filter((k) => HOME[k]).forEach(agentOf); rings.push(0); status.textContent = on ? "Dot holds the whole net now. /expand-to-net again to gather it back." : "Dot gathers back to its centre."; }
-  return { expand, report, palette, screen, data, say, heard, fire, stepped, refresh, reform: (c) => { if (c) form = c; }, follow, emote: (k) => { want = EMO[k] ? k : Object.keys(EMO)[Math.random() * Object.keys(EMO).length | 0]; }, chatOff: () => root.classList.contains("asleep") ? "I'm asleep. Commands still work: type /. Or knock on me three times." : learning ? "I'm learning the way you told me to grow, so chat is paused for now. Commands still work: type /." : root.dataset.mode === "sleeping" ? "I'm asleep, so chat is off. Type /wake to wake me, or / for the other commands." : "",
+  return { expand, report, palette, screen, data, say, heard, fire, stepped, refresh, reform: (c) => { if (c) form = c; }, form: () => form, stream: (layer, frames = 150) => { stream = layer ? { layer, until: tick + frames } : null; }, follow, emote: (k) => { want = EMO[k] ? k : Object.keys(EMO)[Math.random() * Object.keys(EMO).length | 0]; }, chatOff: () => root.classList.contains("asleep") ? "I'm asleep. Commands still work: type /. Or knock on me three times." : learning ? "I'm learning the way you told me to grow, so chat is paused for now. Commands still work: type /." : root.dataset.mode === "sleeping" ? "I'm asleep, so chat is off. Type /wake to wake me, or / for the other commands." : "",
     dotAt: () => lastDot && lay > .3 ? [...lastDot] : null, busy: () => { busy = true; } };
 }

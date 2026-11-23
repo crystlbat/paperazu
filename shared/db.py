@@ -267,7 +267,8 @@ def init() -> None:
                           ("catches", "TEXT"), ("catches_say", "TEXT NOT NULL DEFAULT ''"),
                           ("resets", "INTEGER NOT NULL DEFAULT 0"),  # and with catches: the variable it chases
                           ("step", "REAL NOT NULL DEFAULT 0"), ("at", "REAL"), ("at_say", "TEXT NOT NULL DEFAULT ''"),  # and with values that go down and marks from either side
-                          ("low_say", "TEXT NOT NULL DEFAULT ''"), ("high_say", "TEXT NOT NULL DEFAULT ''")):  # and with lasting moods
+                          ("low_say", "TEXT NOT NULL DEFAULT ''"), ("high_say", "TEXT NOT NULL DEFAULT ''"),  # and with lasting moods
+                          ("of", "TEXT NOT NULL DEFAULT 'you'")):  # and with rules on its replies: whose text it reads, "you" or "it"  # and with lasting moods
             if col not in cols:
                 con.execute(f"ALTER TABLE space_vars ADD COLUMN {col} {kind}")
     con.close()

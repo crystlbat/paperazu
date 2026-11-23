@@ -58,7 +58,7 @@ TRIGGERS: dict[str, tuple[Callable[[dict[str, Any], float], bool], dict[str, Any
     "at": (_at, {}),
 }
 FIELDS = ("kind", "pattern", "every", "every_say", "past", "past_say", "drops", "drops_say", "catches", "catches_say", "target", "rises",
-          "rises_say", "add_n", "act", "act_arg", "act_on", "resets", "step", "at", "at_say", "low_say", "high_say")
+          "rises_say", "add_n", "act", "act_arg", "act_on", "resets", "step", "at", "at_say", "low_say", "high_say", "of")
 
 
 # the fixed list of things Dot can put on for a persona, in the order the model picks; the page draws each one
@@ -231,6 +231,15 @@ def voice(arg: str, fired: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"voice": arg.strip()}
 
 
+def tell(arg: str, fired: dict[str, Any] | None = None) -> dict[str, Any]:
+    """"tell it don't say ()": a standing instruction in every reply prompt from now on, as feedback said in chat is."""
+    from harness_char import char
+    if not arg.strip():
+        raise RuntimeError("Tell it what?")
+    char.add_instruction(arg)
+    return {"told": arg.strip()}
+
+
 def steer(arg: str, fired: dict[str, Any] | None = None) -> dict[str, Any]:
     """"steer toward the sea": the character's thoughts get a direction fitted from those words, switched on in its steering panel."""
     from harness_char import char
@@ -243,7 +252,7 @@ def steer(arg: str, fired: dict[str, Any] | None = None) -> dict[str, Any]:
 
 # action -> (the argument, e.g. who to become) -> {"learned": what Dot now carries, ...}
 # A rule may run several: act "make+paper" with act_arg "action_taken | bias".
-ACTIONS: dict[str, Callable[..., dict[str, Any]]] = {"become": become, "recolor": recolor, "search": web, "make": make, "paper": paper, "spawn": spawn, "sleep": sleep, "voice": voice, "steer": steer}
+ACTIONS: dict[str, Callable[..., dict[str, Any]]] = {"become": become, "recolor": recolor, "search": web, "make": make, "paper": paper, "spawn": spawn, "sleep": sleep, "voice": voice, "steer": steer, "tell": tell}
 
 DOT = ("You are Dot, a small yellow research buddy inside a paper-reading app. Reply in one to three short "
        "sentences of plain text, no markdown. Answer or react in your own words; never repeat the user's message back. "
@@ -261,6 +270,8 @@ MAKE = (
     'Example: count apples, every 3rd say hi, past 10 say done -> {"name": "apples", "kind": "count", '
     '"pattern": "\\\\bapples?\\\\b", "every": 3, "every_say": "hi", "past": 10, "past_say": "done"}. '
     "A variable named after a word, with nothing else said, counts that word. "
+    "A variable may read Dot's own replies instead of the user's messages: of (\"you\", the default, or \"it\" for its replies). "
+    "act \"tell\" gives Dot a standing instruction, act_arg is the instruction, e.g. \"don't say ()\". "
     'Example: make rain, and a brake that adds -1 to rain when rain goes up -> "vars": [{"name": "rain", "kind": "count", '
     '"pattern": "\\\\brain\\\\b"}, {"name": "brake", "kind": "watch", "target": "rain", "rises": 1, "add": -1}].'
 )
@@ -283,15 +294,15 @@ def variables() -> list[dict[str, Any]]:
 
 
 DOING = {"recolor": "turn Dot {}", "search": "search the web for “{}”", "become": "learn {} from the web and talk like them", "voice": "talk {}", "make": "make the variable {}",
-         "paper": "open or suggest a {} paper", "spawn": "hatch the creature {}", "sleep": "let {} put Dot to sleep, and reflect", "steer": "steer its thoughts toward {}"}
+         "paper": "open or suggest a {} paper", "spawn": "hatch the creature {}", "sleep": "let {} put Dot to sleep, and reflect", "steer": "steer its thoughts toward {}", "tell": "tell it “{}”"}
 
 
 def define(v: dict[str, Any]) -> str:
     """What a variable counts and what it does, in one plain sentence made from its stored fields: what the engine will really do."""
     if v["kind"] == "persona":
         return f"Dot talks like {v.get('act_arg') or v['name']}."
-    bare = re.sub(r"\\b|\\(?=\s)|s\?", "", v.get("pattern") or "").replace("\\?", "?")
-    what = {"count": f"Counts “{bare}” in your messages" if bare else "A counter you set", "turns": "Counts the turns of the chat",
+    bare = re.sub(r"\\(.)", r"\1", re.sub(r"\\b|\\(?=\s)|s\?", "", v.get("pattern") or ""))  # "\(" reads as "("
+    what = {"count": f"Counts “{bare}” in {'its replies' if v.get('of') == 'it' else 'your messages'}" if bare else "A counter you set", "turns": "Counts the turns of the chat",
             "words": "Counts the words of each message", "watch": f"Watches {v.get('target')}"}.get(v["kind"], f"A {v['kind']}")
     acts = list(zip((v.get("act") or "").split("+"), (v.get("act_arg") or "").split(" | "))) if v.get("act") else []
     does = ", ".join("go to sleep and learn" if a == "sleep" and arg.strip().lower() == "dot" else DOING.get(a, a + " {}").format(arg.split(":")[0].strip()) for a, arg in acts)
@@ -370,6 +381,7 @@ def clean_var(raw: Any) -> dict[str, Any] | None:
         v[t], v[f"{t}_say"] = (int(n), say) if ok else (None, "")
     v["target"], v["rises"], v["rises_say"], v["add_n"], v["resets"] = "", None, "", 0.0, 0
     v["step"], v["low_say"], v["high_say"] = 0.0, "", ""
+    v["of"] = "it" if str(raw.get("of") or "").lower() in ("it", "dot", "its replies", "reply", "replies") else "you"
     if v["kind"] == "watch":
         add, rises = raw.get("add", raw.get("add_n")), raw.get("rises", 1)
         v["target"] = str(raw.get("target") or "").strip()[:24]
@@ -426,6 +438,11 @@ SEARCHY = re.compile(r"\bsearch(?:es|ing)?\s+(?:the web |online |the internet )?
 # "talk like a soldier", "speak more Shakespearean": a manner, not a someone ("talk like JARVIS" is a become)
 VOICEY = re.compile(r"\b(?:talk|speak|sound)(?:s|ing)?\s+((?:more|less)\s+\w+(?:\s+and\s+\w+)?|like\s+(?:an?|the|some)\s+\w+(?:\s+\w+){0,2}?)(?=\s+(?:when|whenever|every|each|if|and|after)\b|\s*[;,.!?]|$)", re.I)
 STEERY = re.compile(r"\bsteer(?:s|ing)?\s+(?:it|him|her|them|you|yourself|its thoughts|your thoughts|dot)?\s*(?:toward|towards|to)\s+(.+?)(?=\s*[;.!?]|,?\s+(?:when|whenever|every|each|if|after)\b|$)", re.I)
+# "tell it don't say ()", "steer it saying no brackets": a standing instruction, not a direction (a vector cannot hold a "not")
+TELLY = re.compile(r"\b(?:(?:tell|instruct|remind)\s+(?:it|him|her|them|you|yourself|dot)|steer(?:s|ing)?\s+(?:it|him|her|them|you|dot)?\s*(?:by\s+)?(?:saying|telling it|with))\s*(?:to\s+(?=\w)|that\s+|:\s*)?(.+?)(?=\s*;|\s*[.!?]?\s*$|,?\s+(?:when|whenever|every|each|if|after|once)\b)", re.I)
+# "count ( in its replies", "whenever it says sir": the rule reads its replies, not your messages
+ITS = re.compile(r"\b(?:in|from|of)\s+(?:its|your|his|her|their|dot'?s|the)\s+(?:own\s+)?(?:repl(?:y|ies)|answers?|responses?|outputs?)\b|\bwhen(?:ever)?\s+(?:it|he|she|dot)\s+(?:says?|writes?|uses?|repl(?:y|ies))\b", re.I)
+COUNTED = re.compile(r"\bcount(?:s|ing)?\s+(?:the\s+|how many\s+|every\s+)?[\"'“]?(.+?)[\"'”]?\s+(?:in|from)\s+(?:its|your|his|her|their|dot'?s|the)\s+(?:own\s+)?(?:repl|answer|respons|output)", re.I)
 BECOMING = re.compile(r"\b(?:talk|speak|act)(?:s|ing)? like|\bbecome\b|\bpersonality\b", re.I)
 TURNISH = re.compile(r"\b(?:x\s*(?:=|is|as)\s*(?:the\s+)?(?:conversation|convo|chat)?\s*turns?|turn number|conversation turns?|convo turns?)\b", re.I)
 CATCH = re.compile(r"\b(?:catches(?: up with)?|reaches|equals|matches|meets|hits)\s+(?:the\s+)?(?:value of\s+)?([a-z_]\w*)", re.I)
@@ -495,6 +512,15 @@ def _turns(made: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
 def _acting(v: dict[str, Any], text: str) -> dict[str, Any]:
     """Small models write "look up JARVIS and talk like him" as a say. Turn it into the become action, on the
     trigger the user named ("past 10" rather than the model's "every 10")."""
+    te = TELLY.search(text)
+    if te and v["act"] in ("", "voice", "become", "search", "steer", "tell"):  # "tell it don't say ()": the say the model made of it is the instruction itself
+        on = v["act_on"] or next((t for t in TRIGGERS if v[t] or (t == "at" and v[t] is not None)), "")
+        if on:
+            arg = te.group(1).strip(" \"'“”")[:200]
+            say = v[f"{on}_say"]
+            v[f"{on}_say"] = "" if say == HELD or not say or say.lower().strip(" .") in arg.lower() or arg.lower() in say.lower() else say
+            v["act"], v["act_arg"], v["act_on"] = "tell", arg, on
+            return v
     st = STEERY.search(text)
     if st and v["act"] in ("", "voice", "become", "search"):  # "steer toward the sea": a direction inside the model, whatever the model wrote
         on = v["act_on"] or next((t for t in TRIGGERS if v[t] or (t == "at" and v[t] is not None)), "")
@@ -600,7 +626,7 @@ def whole(say: str, text: str) -> str:
 
 def add_var(v: dict[str, Any]) -> dict[str, Any]:
     """A new variable; one with the name and kind of one you have changes that one's rule and keeps its value."""
-    v = {"resets": 0, "at": None, "at_say": "", "step": 0.0, "low_say": "", "high_say": "", **v}  # made outside clean_var (a persona, a split-off watcher): no reset
+    v = {"resets": 0, "at": None, "at_say": "", "step": 0.0, "low_say": "", "high_say": "", "of": "you", **v}  # made outside clean_var (a persona, a split-off watcher): no reset
     same = _rows("SELECT id FROM space_vars WHERE lower(name) = lower(?) AND kind = ?", (v["name"], v["kind"]))
     con = db.connect()
     if same:
@@ -631,14 +657,15 @@ def clear() -> None:
     con.close()
 
 
-def measure(text: str, feed: bool = False) -> list[dict[str, Any]]:
+def measure(text: str, feed: bool = False, of: str = "you") -> list[dict[str, Any]]:
     """Update every variable from one user message and save it. Returns what fired.
 
     In order: each variable measures the text; then each watcher acts on its target, judged by how the target
     moved on the text alone, so watchers cannot set each other off in a loop; then the triggers see the final values.
-    feed: text that came back from an action (web results), not a turn: only counters read it, and no turn passes."""
+    feed: text that came back from an action (web results), not a turn: only counters read it, and no turn passes.
+    of: whose text this is, "you" (your message) or "it" (its reply); each rule reads only the one it was made for."""
     fired: list[dict[str, Any]] = []
-    vs = variables()
+    vs = [v for v in variables() if (v.get("of") or "you") == of]
     before = {v["id"]: v["value"] for v in vs}
     for v in vs:
         if not feed or v["kind"] == "count":
@@ -707,7 +734,7 @@ SCHEMA = {"type": "object", "required": ["reply", "vars"], "properties": {"reply
     "type": "object", "required": ["name", "kind"], "properties": {
         "name": _S, "kind": {"enum": list(KINDS)}, "pattern": _S, "every": _N, "every_say": _S, "past": _N, "past_say": _S,
         "drops": _N, "drops_say": _S, "catches": _S, "catches_say": _S, "target": _S, "rises": _N, "add": {"type": "number"}, "rises_say": _S,
-        "act": {"enum": ["", *ACTIONS]}, "act_arg": _S, "act_on": {"enum": ["", *TRIGGERS]}}}}}}
+        "act": {"enum": ["", *ACTIONS]}, "act_arg": _S, "of": {"enum": ["you", "it"]}, "act_on": {"enum": ["", *TRIGGERS]}}}}}}
 
 
 def read_rule(got: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
@@ -833,7 +860,18 @@ def _make(text: str) -> tuple[str, list[dict[str, Any]]] | None:
                     raw[f"{t}_say"] = HELD
     # "when i say X 3 times" is read exactly; small models misread the phrase and the number ("cayde, every 6")
     got = (_plain(text) if TIMES.search(text) else []) or [v for v in map(clean_var, data.get("vars") or []) if v] or _plain(text)
-    made = [add_var(v) for v in read_rule(got, text)]
+    ruled = read_rule(got, text)
+    if ITS.search(text):  # "count ( in its replies": the rule reads what it says
+        for v in ruled:
+            v["of"] = "it"
+        thing = COUNTED.search(text)
+        cs = [v for v in ruled if v["kind"] == "count"]
+        if thing and cs:  # what it counts is read exactly: a small model makes "count ( in its replies" count "in"
+            t = thing.group(1)
+            cs[0]["pattern"] = rf"\b{re.escape(t)}\b" if t[0].isalnum() and t[-1].isalnum() else re.escape(t)
+            if not t.isalnum() or not re.search(r"\w", cs[0]["name"]) or cs[0]["name"].lower().split("_")[0] in ("in", "its", "replies", "reply", "count"):
+                cs[0]["name"] = t if t.isalnum() else "brackets" if t in "()[]{}" else "marks"
+    made = [add_var(v) for v in ruled]
     if not made:
         return None
     # the reply reads back what the engine understood, from the saved rule: a model's reply could claim what was not made
