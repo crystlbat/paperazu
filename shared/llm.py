@@ -19,20 +19,23 @@ from shared.settings import Settings
 
 STEER = "steer (mlx)"  # the model name that means the steer engine: Qwen3.5-4B in this process, its hidden states read and steered
 MLX = "mlx:"  # "mlx:<repo>": any other local MLX model, run in this process like the steer engine, with concepts fitted on it
+GGUF = steer.GGUF  # "gguf:<path>": a GGUF file run in this process on llama.cpp, steered the same way
 
 
 def is_steer(model: str) -> bool:
-    """In-process MLX: the steer engine or another local MLX model."""
-    return model == STEER or model.startswith(MLX)
+    """In-process: the steer engine, another local MLX model, or a GGUF on llama.cpp."""
+    return model == STEER or model.startswith((MLX, GGUF))
 
 
-def _mlx_name(model: str) -> str:
+def _local_name(model: str) -> str:
+    """The name steer loads: an MLX repo, or the gguf: name as it is (its prefix picks the backend)."""
     return steer.MODEL if model == STEER else model.removeprefix(MLX)
 
 
 def mlx_loaded() -> str:
-    """The model name of the in-process MLX model now loaded (the steer engine if none)."""
-    return STEER if steer.current() == steer.MODEL else MLX + steer.current()
+    """The model name of the in-process model now loaded (the steer engine if none)."""
+    cur = steer.current()
+    return STEER if cur == steer.MODEL else cur if cur.startswith(GGUF) else MLX + cur
 
 
 def client(s: Settings, timeout: float | None = None, base_url: str | None = None) -> OpenAI:
@@ -42,11 +45,24 @@ def client(s: Settings, timeout: float | None = None, base_url: str | None = Non
 
 def model_status(s: Settings) -> dict[str, Any]:
     got = _model_status(s)
-    if steer.available():  # always on offer: it needs no server
+    if steer.mlx_available():  # always on offer: it needs no server
         got["models"] = [*got["models"], STEER, *dict.fromkeys([*(m for m in (s.model_name, s.chat_model) if m.startswith(MLX)), *(MLX + m for m in steer.local_models())])]
+    if steer.gguf_available():
+        got["models"] = [*got["models"], *dict.fromkeys([*(m for m in (s.model_name, s.chat_model) if m.startswith(GGUF)), *steer.local_ggufs()])]
+    if steer.available():
         if is_steer(s.model_name):
-            got.update(status="ready", label=("steer engine" if s.model_name == STEER else s.model_name) + (" loaded" if steer.loaded() else " (loads when needed)"))
+            got.update(status="ready", label=("steer engine" if s.model_name == STEER else short_name(s.model_name)) + (" loaded" if steer.loaded() else " (loads when needed)"))
     return got
+
+
+def steer_model(s: Settings) -> str:
+    """The steerable model this machine runs: the chosen one when it is in process (gguf: on the Deck), else the MLX steer engine."""
+    return s.model_name if is_steer(s.model_name) else STEER
+
+
+def short_name(model: str) -> str:
+    """A model's name for a label: a GGUF's full path is far too long for the scene, so just its file name."""
+    return model.rsplit("/", 1)[-1].removesuffix(".gguf") if model.startswith(GGUF) else model
 
 
 def _model_status(s: Settings) -> dict[str, Any]:
@@ -230,7 +246,7 @@ def _engine_for(s: Settings, model: str) -> None:
 
 def _to_mlx(s: Settings, model: str, timeout: float) -> dict[str, Any] | None:
     """The in-process MLX model on, one model in memory at a time: another MLX model, our dory and Unsloth's model out first."""
-    if steer._M.get("name") == _mlx_name(model):
+    if steer._M.get("name") == _local_name(model):
         return None
     t0, cur = time.time(), ""
     if steer.unload():
@@ -246,7 +262,7 @@ def _to_mlx(s: Settings, model: str, timeout: float) -> dict[str, Any] | None:
         pass  # Unsloth down: nothing of it to unload
     SWAP["phase"] = "loading"
     try:
-        steer.load(_mlx_name(model))
+        steer.load(_local_name(model))
         ok, why = True, ""
     except Exception as e:
         ok, why = False, f" ({str(e)[:120]})"
@@ -480,6 +496,14 @@ def _gather(stream: Any, watch: Callable[[str], bool]) -> Any:
     return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason=finish)])
 
 
+def _schema(response_format: dict[str, Any] | None) -> dict[str, Any]:
+    """The JSON schema a response_format asks for, as steer.generate takes it (none asked: nothing passed)."""
+    rf = response_format or {}
+    if rf.get("type") == "json_schema" and (sc := (rf.get("json_schema") or {}).get("schema")):
+        return {"schema": sc}
+    return {"schema": {"type": "object"}} if rf.get("type") == "json_object" else {}
+
+
 def chat(s: Settings, messages: list[dict[str, Any]], *, max_tokens: int | None = None, temperature: float | None = None,
          response_format: dict[str, Any] | None = None, trim: bool = True, _again: bool = False,
          watch: Callable[[str], bool] | None = None) -> str:
@@ -490,12 +514,12 @@ def chat(s: Settings, messages: list[dict[str, Any]], *, max_tokens: int | None 
     once more. With `watch`, the reply streams in and watch(text so far) is called as it grows: it can show progress, and
     returning False stops the model at once (the connection closes) with ModelError("Stopped."). Raises ModelError."""
     if is_steer(s.model_name):  # in-process, with the concept vectors the harness set for this step (none outside its executor)
-        name = _mlx_name(s.model_name)
+        name = _local_name(s.model_name)
         if steer._M.get("name") != name:
             ensure(s, s.model_name)  # the other engines' models out first
         try:
             text = _strip_thinking(steer.generate(messages, steer.ON, name=name, max_tokens=max_tokens or s.max_output_tokens,
-                                                  temp=s.temperature if temperature is None else temperature))
+                                                  temp=s.temperature if temperature is None else temperature, **_schema(response_format)))
         except Exception as e:
             raise ModelError(f"The steer engine failed: {str(e)[:200]}")
         if not text:

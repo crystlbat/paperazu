@@ -25,7 +25,8 @@ def tmp_db(tmp_path, monkeypatch):
         return SimpleNamespace(models=SimpleNamespace(list=lambda: models))
     monkeypatch.setattr(llm, "client", client)
     monkeypatch.setattr(llm, "busy", [])
-    monkeypatch.setattr(steer, "available", lambda: False)  # MLX on offer is its own test below
+    monkeypatch.setattr(steer, "mlx_available", lambda: False)  # MLX on offer is its own test below
+    monkeypatch.setattr(steer, "local_ggufs", lambda: [])
 
 
 def test_the_first_engines_are_this_macs_and_the_live_one_keeps_what_was_typed():
@@ -83,7 +84,7 @@ def test_settings_pointing_elsewhere_become_an_engine_of_their_own():
 
 
 def test_mlx_is_an_engine_when_installed_needs_no_server_and_leaving_it_frees_its_model(monkeypatch):
-    monkeypatch.setattr(steer, "available", lambda: True)
+    monkeypatch.setattr(steer, "mlx_available", lambda: True)
     c = TestClient(main.app)
     by = {e["id"]: e for e in c.get("/settings/engines").json()["engines"]}
     assert by["mlx"]["kind"] == "mlx" and by["mlx"]["status"] == "ready" and by["mlx"]["models"] == [llm.STEER] and by["mlx"]["loaded"] == []
@@ -95,6 +96,25 @@ def test_mlx_is_an_engine_when_installed_needs_no_server_and_leaving_it_frees_it
 
 def test_engines_saved_before_mlx_get_it_once(monkeypatch):
     engines.ensure_seeded()  # MLX not installed: the first engines only
-    monkeypatch.setattr(steer, "available", lambda: True)
+    monkeypatch.setattr(steer, "mlx_available", lambda: True)
     assert [e["id"] for e in engines.ensure_seeded().engines].count("mlx") == 1
     assert [e["id"] for e in engines.ensure_seeded().engines].count("mlx") == 1
+
+
+def test_mlx_names_fall_back_to_gguf(monkeypatch):
+    monkeypatch.setattr(steer, "mlx_available", lambda: False)
+    monkeypatch.setattr(steer, "local_ggufs", lambda: ["gguf:/q.gguf"])
+    settings.update({"model_name": "steer (mlx)", "chat_model": "mlx:foo/bar"})
+    engines.fallback_local()
+    s = settings.get_all()
+    assert s.model_name == "gguf:/q.gguf" and s.chat_model == "gguf:/q.gguf"
+    monkeypatch.setattr(steer, "local_ggufs", lambda: [])
+    settings.update({"model_name": "steer (mlx)"})
+    assert engines.fallback_local() == "Steering is not available here: no MLX and no GGUF model found."
+
+
+def test_a_gguf_engine_is_seeded_when_a_gguf_is_found(monkeypatch):
+    monkeypatch.setattr(steer, "local_ggufs", lambda: ["gguf:/q.gguf"])
+    monkeypatch.setattr(steer, "gguf_available", lambda: True)
+    by = {e["id"]: e for e in engines.ensure_seeded().engines}
+    assert by["gguf"]["kind"] == "gguf" and by["gguf"]["values"]["model_name"] == "gguf:/q.gguf"

@@ -1,5 +1,6 @@
 """Settings: .env gives first defaults, the SQLite settings table overrides them."""
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,11 +19,11 @@ class Engine(BaseModel):
     """A way to run models: a server and what to use on it. `kind` says what the server can do: unsloth loads and swaps
     models on demand (role models swap here); llama.cpp holds the one model it was started with; openai is any other
     OpenAI-compatible server; mlx runs its model in this process, where its hidden states can be read and steered (its URL is
-    the server left for embeddings). New kinds of server can be added here as they come."""
+    the server left for embeddings); gguf does the same on llama.cpp with a GGUF file. New kinds of server can be added here as they come."""
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
     name: str = Field(min_length=1, max_length=40)
-    kind: Literal["llama.cpp", "unsloth", "openai", "mlx"] = "openai"
+    kind: Literal["llama.cpp", "unsloth", "openai", "mlx", "gguf"] = "openai"
     note: str = Field("", max_length=200)
     values: dict[str, Any] = {}
 
@@ -56,6 +57,10 @@ class Settings(BaseModel):
     max_output_tokens: int = Field(1024, ge=64, le=16384)
     timeout_s: int = Field(180, ge=5, le=1800)
     reflections_target: int = Field(6, ge=1, le=50)
+    # idle learning on the server's own clock (harness_char/clock.py): its pace, the hours it keeps still ("23-7" wraps midnight; "" = none) and a daily cap
+    idle_steps_per_hour: int = Field(6, ge=0, le=60)
+    quiet_hours: str = "23-7"
+    idle_daily_cap: int = Field(60, ge=0, le=1000)
     # AI summary (the primer)
     primer_sentences: int = Field(2, ge=1, le=3)
     primer_auto: bool = False  # make it right after upload
@@ -69,6 +74,9 @@ class Settings(BaseModel):
     # The keys above stay the live values every part of the app reads; picking an engine writes its values into them.
     engines: list[dict[str, Any]] = []
     engine: str = ""  # the engine in use; "" = none picked, the fields above as typed
+    # Discord: the bot's token (a secret: never sent to the page, like an engine's key) and the one user id it answers, in DMs only
+    discord_token: str = Field("", max_length=200)
+    discord_owner_id: str = Field("", pattern=r"^\d{0,20}$")
 
     @field_validator("engines")
     @classmethod
@@ -77,6 +85,14 @@ class Settings(BaseModel):
         if len({e["id"] for e in out}) != len(out):
             raise ValueError("two engines have the same name")
         return out
+
+    @field_validator("quiet_hours")
+    @classmethod
+    def _quiet(cls, v: str) -> str:
+        v = v.replace(" ", "")
+        if v and not ((m := re.fullmatch(r"(\d{1,2})-(\d{1,2})", v)) and int(m[1]) < 24 and int(m[2]) < 24):
+            raise ValueError('quiet hours are two hours, from-to, like "23-7"; empty for none')
+        return v
 
     @field_validator("base_url", "dory_url")
     @classmethod

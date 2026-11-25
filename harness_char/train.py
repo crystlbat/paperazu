@@ -143,7 +143,9 @@ def _one_step() -> tuple[str, str]:
         if not did and c.get("self", {}).get("spent"):  # it saw for itself there is nothing left to try
             return "stuck", c["self"]["said"]
         return ("ok" if did else "skipped"), " · ".join(x["cmd"] for x in did) or "cycle did nothing"
-    r = char.rest(True, None, force=True)
+    r = char.rest(True, None, force=True, wait=300)  # waits its turn behind a step the page or the clock is running
+    if r.get("busy"):
+        return "skipped", "another step was still running"
     return ("skipped", r.get("why") or "nothing to do") if r.get("done") else ("ok", f"{r['kind']}: {r['topic']}")
 
 
@@ -185,7 +187,7 @@ def _fit_all(models: list[str]) -> list[dict[str, Any]]:
     out = []
     for m in dict.fromkeys(models):
         if not llm.is_steer(m):
-            raise ValueError(f"{m}: steering vectors need an in-process MLX model (the steer engine or mlx:<repo>)")
+            raise ValueError(f"{m}: steering vectors need an in-process model (the steer engine, mlx:<repo> or gguf:<file>)")
     for m in dict.fromkeys(models):
         if active():
             raise RuntimeError("A run is going: fit when it ends, so the two do not swap models under each other.")
@@ -279,7 +281,7 @@ def start(cfg: dict[str, Any]) -> dict[str, Any]:
         if llm.is_steer(c["gather"]):
             raise ValueError("gather on a server engine (dory or an Unsloth model), not the steer engine")
         if not llm.is_steer(c["steer_model"]):
-            raise ValueError("steer on an in-process MLX model: the steer engine or mlx:<repo>")
+            raise ValueError("steer on an in-process model: the steer engine, mlx:<repo> or gguf:<file>")
         c["gather_steps"], c["steer_steps"] = max(0, c["gather_steps"]), max(0, c["steer_steps"])
         if c["gather"] and c["gather_steps"] + c["steer_steps"] < 1:
             raise ValueError("a pipeline run needs at least one gather or steer step")

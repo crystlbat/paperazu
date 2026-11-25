@@ -49,40 +49,52 @@ async function renderSpace(base = "/space") {
   const web = base === "/char" && window.spWeb ? spWeb(root, { api, h, still, mind: () => openMind(), wiring: () => openSystems(), steer: () => openVectors(), step: () => learnOne(true), reload: async () => { try { apply(await api(base)); paint?.(); } catch { /* the next reply refreshes it */ } } }) : null; // /char is drawn by web3d.js; this file keeps the chat, the model calls and the dialogs
   // every /command on /char, in one place: the submit handler runs them and typing "/" shows them (Dot becomes the list)
   const setMode = async (m) => { try { await api("/char/wiring", { method: "POST", body: JSON.stringify({ mode: m }) }); } catch { return; } web?.refresh(); };
-  const COMMANDS = [
-    { name: "/report", also: ["/report-mode", "/show-report"], does: "Switch to the plain report: cycles, self-corrections, what it learned, and every engine run.", run: () => web.report(true) },
-    { name: "/expand-to-net", also: ["/expand", "/contract"], does: "Dot swells out to the base ring and holds the whole net inside it; run it again to gather it back.", run: () => web.expand() },
-    { name: "/scene", also: ["/back", "/hide-report"], does: "Back to the 3D scene from the report.", run: () => web.report(false) },
-    { name: "/step", does: "Run one learning step now. The Verifier picks which engine runs; watch its row light up.", run: () => learnOne(true) },
-    { name: "/recipes", also: ["/how-to"], does: "Its browsing recipes: how it does things on each site. Read them, change them, or teach it one.", run: () => openRecipes() },
-    { name: "/tag-browse", also: ["/together"], args: true, does: "Browse together, full screen: its browser on the left 4/5, where you click, scroll and type with it; its steps, thoughts and your chat on the right. Add a site or a task, like /tag-browse youtube.com. ✕ ends it.", run: (arg) => tagBrowse(arg) },
-    { name: "/browse", also: ["/web"], args: true, does: "Give it a web task, like /browse open wikipedia and check about jarvis. It plans, you steer, then it browses on a screen and tells you what it thinks.", run: (arg) => openBrowse(arg) },
-    { name: "/rehearse", also: ["/rehearsal"], args: true, does: "Test whether its personality is learned: fixed questions, graded trait by trait. Add a model name, like /rehearse my-tuned-model, to compare that model with no persona prompt.", run: (arg) => rehearse(arg) },
-    { name: "/mind", does: "Open its memory: every note, question and the prompts it last sent the model.", run: () => openMind() },
-    { name: "/wiring", does: "Open the wiring: systems S0, S1, S2, the Verifier, your rules and its corrections.", run: () => openSystems() },
-    { name: "/sleep", does: "Put it to sleep: no replies and no learning, so you can swap models and test without chatting by accident.", run: () => setMode("sleeping") },
-    { name: "/wake", does: "Wake it up: it answers again and learns while idle (curious).", run: () => setMode("curious") },
-    { name: "/quiet", does: "Mode quiet: it only answers you and never learns by itself.", run: () => setMode("quiet") },
-    { name: "/curious", does: "Mode curious: it learns by itself while you are idle.", run: () => setMode("curious") },
-    { name: "/proactive", does: "Mode proactive: it learns, and tells you what it found.", run: () => setMode("proactive") },
-    { name: "/learn", also: ["/learn-more"], does: "Turn learn mode on or off.", run: () => toggleLearnMode() },
-    { name: "/steer", also: ["/steer-mode"], does: base === "/char" ? "Open steering: what pushes its thoughts, and how hard." : "Open the steer studio.", run: () => base === "/char" ? openVectors() : openSteerStudio() },
-    { name: "/pipeline", also: ["/stages"], does: "See where it is: seed, gather, prune, fit, steer. It turns into each stage in turn.", run: () => openPipeline() },
-    { name: "/rules", does: "Teach it a word rule: when I say X, it does Y.", run: () => openSteerStudio() },
-    { name: "/verse", does: "Go to the verse: every persona around the model.", run: () => { location.hash = "#verse"; } },
-    { name: "/follow-me", also: ["/follow"], does: "It gathers its mind up, swallows the chat box and follows your cursor with a new one.", run: () => web?.follow(true) },
-    { name: "/sit", also: ["/sit-down"], does: "It sits down for a bit.", run: () => web?.emote("sit") },
-    { name: "/dance", also: ["/cute-dance"], does: "It does a cute little dance.", run: () => web?.emote("cute") },
-    { name: "/play", also: ["/trick"], does: "It does a random move: hop, spin, bow, poof…", run: () => web?.emote() },
-    { name: "/end-follow-me", also: ["/unfollow", "/stay", "/go-home"], does: "It stops following you and goes home; the mind comes back.", run: () => web?.follow(false) },
-    { name: "/form", also: ["/teach-form", "/new-form", "/upload"], does: "Teach it a new form: pick a picture of your own and it becomes it.", run: () => teachForm() },
-    { name: "/looks", also: ["/forms", "/chibi"], does: "Pictures of this persona from the web: pick one and it takes that form.", run: () => showLooks() },
-    { name: "/wardrobe", also: ["/my-forms", "/switch-form", "/forms-saved"], does: "Every form it has learned: pick one and it changes into it.", run: () => showWardrobe() },
-    { name: "/cycle-forms", also: ["/rotate-forms", "/shuffle-forms"], does: "It changes from one learned form to the next every 20 seconds. Again to stop.", run: () => cycleForms() },
-    { name: "/old-form", also: ["/drawn-form", "/reset-form"], does: "Go back to its drawn form.", run: () => setForm("") },
-    { name: "/align-eyes", also: ["/eyes", "/mark-eyes"], does: "Show it where its picture's eyes are: drag two circles onto them, and it blinks and makes faces with them.", run: () => alignEyes() },
-    { name: "/trace", also: ["/cut-out", "/trace-figure", "/remove-background"], does: "Draw round the figure in its picture, so the background is left out of its body.", run: () => traceFigure() },
-  ];
+  // what each command does on the page; their names, aliases, words and what they do come from the server (/char/commands), the same list Discord gets
+  const RUN = {
+    "/report": () => web.report(true),
+    "/expand-to-net": () => web.expand(),
+    "/scene": () => web.report(false),
+    "/step": () => learnOne(true),
+    "/recipes": () => openRecipes(),
+    "/tag-browse": (arg) => tagBrowse(arg),
+    "/browse": (arg) => openBrowse(arg),
+    "/rehearse": (arg) => rehearse(arg),
+    "/become": (arg) => arg ? send(`become ${arg}`) : fill("become "),
+    "/mind": () => openMind(),
+    "/wiring": () => openSystems(),
+    "/sleep": () => setMode("sleeping"),
+    "/wake": () => setMode("curious"),
+    "/quiet": () => setMode("quiet"),
+    "/curious": () => setMode("curious"),
+    "/proactive": () => setMode("proactive"),
+    "/learn": () => toggleLearnMode(),
+    "/steer": () => base === "/char" ? openVectors() : openSteerStudio(),
+    "/pipeline": () => openPipeline(),
+    "/rules": (arg) => arg ? send(arg) : openSteerStudio(),
+    "/verse": () => { location.hash = "#verse"; },
+    "/follow-me": () => web?.follow(true),
+    "/sit": () => web?.emote("sit"),
+    "/dance": () => web?.emote("cute"),
+    "/play": () => web?.emote(),
+    "/end-follow-me": () => web?.follow(false),
+    "/form": () => teachForm(),
+    "/looks": () => showLooks(),
+    "/wardrobe": () => showWardrobe(),
+    "/cycle-forms": () => cycleForms(),
+    "/old-form": () => setForm(""),
+    "/align-eyes": () => alignEyes(),
+    "/trace": () => traceFigure(),
+    "/song": (arg) => serverCommand("/song", arg),
+    "/start-remote": () => serverCommand("/start-remote", ""),
+    "/stop-remote": () => serverCommand("/stop-remote", ""),
+  };
+  // a command the server runs (the same text form Discord gets), its answer said in the chat
+  async function serverCommand(name, arg) {
+    const r = await api("/char/command", { method: "POST", body: JSON.stringify({ name, arg }) }).catch((e) => ({ text: `${name} failed: ${e.message}` }));
+    web?.say({ text: r.text, events: [] });
+  }
+  let COMMANDS = [];
+  api("/char/commands").then((cs) => { COMMANDS = cs.filter((c) => RUN[c.name]).map((c) => ({ ...c, run: RUN[c.name] })); }).catch(() => {});
   // tracing its figure: draw round it on the picture; everything outside the line is background. Saved per picture, as fractions of it
   async function traceFigure() {
     const spec = await api("/char/chibi").catch(() => null);
@@ -912,7 +924,6 @@ async function renderSpace(base = "/space") {
   async function send(text) {
     const answering = !!document.querySelector(".sw-skip")?.offsetParent; // the "your next message teaches it" prompt is on screen: only then is this an answer
     web?.heard(text);
-    lastSent = Date.now(); // idle learning waits for a quiet chat
     const input = form.say; root.setAttribute("aria-busy", "true");
     say({ role: "user", text }); log.lastChild.classList.add("sp-quiet");
     stage.classList.add("gone"); root.classList.remove("carded"); stage.style.top = `${CY + 226 * S}px`; // the last reply makes room
@@ -963,13 +974,14 @@ async function renderSpace(base = "/space") {
   }
 
   let said = 0;
-  let learning = false, lastSent = 0;
+  let learning = false;
   const DID = { reflect: "Read about", wonder: "Wondered", fill: "Wrote down", practise: "Practised", extract: "Found names in", ideas: "Found ideas in", ask: "Asked", plan: "Planned", goal: "Made a goal from", check: "Checked the note on", review: "Reread its reply to", sort: "Read", fold: "Folded what it knows about" };
   async function learnOne(asked, n) {
     if (learning) return; learning = true; // one model run at a time
     web?.busy(); const quiet = root.classList.contains("asleep"), stop = quiet ? () => {} : seek(); // curiosity made visible: Dot pings out while it looks something up
     let r; try { r = await api("/char/rest", { method: "POST", body: JSON.stringify({ char: true, n, force: !!asked }) }); } catch { learning = false; stop(); web?.stepped(null); return; } finally { learning = false; }
     stop(); web?.stepped(r);
+    if (r?.busy) { if (asked && !quiet) { restEl.hidden = false; restEl.textContent = "Already working on a step. One at a time."; clearTimeout(learnOne.t); learnOne.t = setTimeout(() => { if (!root.classList.contains("asleep")) restEl.hidden = true; }, 4000); } return; } // the server's clock is running one
     if (r?.incurious && !quiet && !r.quiet) { restEl.hidden = false; restEl.textContent = "Not curious right now: curiosity is below 1, so it does not learn by itself."; }
     if (r?.quiet) restEl.hidden = true; // quiet mode: no pill, nothing to say
     if (!r || r.done || !root.isConnected) return;
@@ -1031,12 +1043,7 @@ async function renderSpace(base = "/space") {
     } finally { learning = false; el.classList.remove("busy"); try { apply(await api(base)); } catch { /* the next reply refreshes it */ } setTimeout(() => { if (!root.classList.contains("asleep")) restEl.hidden = true; }, 10000); }
   }
 
-  if (base === "/char") { // left alone and awake, it learns by itself now and then: a few small steps per visit, so the model is not kept busy
-    let idleSteps = 0;
-    const idle = setInterval(() => { if (!root.isConnected) return clearInterval(idle);
-      if (idleSteps >= 12 || document.visibilityState !== "visible" || root.classList.contains("asleep") || root.getAttribute("aria-busy") || Date.now() - lastSent < 20000) return;
-      idleSteps++; learnOne(); }, 30000);
-  }
+  // left alone, it learns on the server's own clock (harness_char/clock.py), page open or not; a step it ran shows on the next refresh
   function toolInfo() { // each tool moon says what it holds right now
     if (base !== "/char") return;
     const who = all.find((v) => v.kind === "persona")?.act_arg || "Dot", next = kg.nodes.filter((n) => !n.known).sort((x, y) => y.n - x.n)[0];

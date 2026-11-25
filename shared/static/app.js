@@ -77,6 +77,20 @@ function greet(key, text, opts = {}) {
 chip.addEventListener("click", refreshChip);
 setInterval(refreshChip, 30000);
 
+// ---------- Discord chip: shown when a bot token is set; glows when the phone is connected, bounces while it makes a reply for Discord ----------
+const dcChip = $("#discord-chip");
+async function refreshDiscord() {
+  let d;
+  try { d = await fetch("/char/discord").then((r) => r.json()); } catch { d = { on: false }; }
+  dcChip.hidden = !d.on;
+  const state = !d.on ? "off" : d.replying ? "replying" : d.connected ? "on" : "connecting";
+  dcChip.dataset.state = state;
+  $("#discord-chip .dc-label").textContent = { replying: "Replying on Discord", on: "Discord", connecting: "Discord connecting" }[state] || "Discord";
+  dcChip.title = { replying: "Writing a reply to your Discord message", on: `Connected to your phone${d.name ? " as " + d.name : ""}`, connecting: "Connecting to Discord" }[state] || "";
+  setTimeout(refreshDiscord, state === "off" ? 15000 : 2000);
+}
+refreshDiscord();
+
 // ---------- router ----------
 const view = $("#view");
 const pages = { library: renderLibrary, read: renderReader, graph: renderGraph, creatures: renderCreatures, space: () => renderSpace("/space"), char: () => renderSpace("/char"), verse: () => renderVerse(), settings: renderSettings };
@@ -387,7 +401,7 @@ async function exportDialog(p, kind, before) {
 const SETTINGS_SECTIONS = [
   ["connection", "Model connection"], ["generation", "Generation"], ["primer", "AI summary"],
   ["checker", "Checker"], ["copy", "Copy detector"], ["framework", "Framework"],
-  ["course", "Course and reflections"], ["timer", "Timer"], ["appearance", "Appearance"], ["data", "Data"],
+  ["course", "Course and reflections"], ["timer", "Timer"], ["appearance", "Appearance"], ["discord", "Discord"], ["data", "Data"],
 ];
 
 async function renderSettings(section = "connection") {
@@ -404,6 +418,7 @@ async function renderSettings(section = "connection") {
   }
   else if (section === "primer") drawPrimerSettings(body, s);
   else if (section === "checker") drawCheckerSettings(body, s);
+  else if (section === "discord") drawDiscordSettings(body, s);
   else body.append(
     h("h2", {}, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "Settings"),
     h("p", { class: "lede" }, "You can change these settings from phase 8."));
@@ -420,6 +435,23 @@ function drawCheckerSettings(body, s) {
     h("p", { class: "lede" }, "Check my notes sends your notes for one step, and the paper, to the model on your Mac. It says correct, partial, wrong or missing for each field, and points to a page instead of giving the answer."),
     row("Hint length, in words (20 to 60)", words, a),
     row("Show", hints, b));
+}
+
+// the bot's token is never sent back here: the box stays empty and says whether one is saved; a new one replaces it
+function drawDiscordSettings(body, s) {
+  const [a, b] = [h("span", { class: "status" }), h("span", { class: "status" })];
+  const tokenNote = () => s.has_discord_token ? "A token is saved. Paste a new one to replace it." : "Paste the bot's token";
+  const token = h("input", { type: "password", value: "", placeholder: tokenNote(), autocomplete: "off", spellcheck: "false" });
+  token.addEventListener("change", async () => { if (!token.value.trim()) return;
+    if (await saveSetting("discord_token", token.value.trim(), a)) { s.has_discord_token = true; token.value = ""; token.placeholder = tokenNote(); } });
+  const clear = h("button", { type: "button", class: "btn ghost", onclick: async () => {
+    if (await saveSetting("discord_token", null, a)) { s.has_discord_token = false; token.placeholder = tokenNote(); } } }, "Remove");
+  const owner = h("input", { type: "text", inputmode: "numeric", value: s.discord_owner_id, placeholder: "e.g. 123456789012345678", spellcheck: "false",
+    onchange: () => saveSetting("discord_owner_id", owner.value.trim(), b) });
+  body.append(h("h2", {}, "Discord"),
+    h("p", { class: "lede" }, "Text the character from your phone. It answers only your Discord user id, and only in a direct message. The token stays in the database here and is never shown again."),
+    row("Bot token", token, a, clear),
+    row("Your Discord user id", owner, b));
 }
 
 function drawPrimerSettings(body, s) {

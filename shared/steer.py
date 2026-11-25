@@ -1,22 +1,25 @@
 """Steering and monitoring from the model's own hidden states (Beaglehole, Radhakrishnan, Boix-Adserà, Belkin, Science 2026):
 a Recursive Feature Machine finds one concept direction per layer from labelled prompts; adding eps times it to every layer steers
 generation toward the concept (negative eps: away), and projecting onto it reads how much of the concept a text carries.
-The model runs in-process on MLX: the HTTP engines never expose hidden states."""
+The model runs in-process, on MLX (steer_mlx) or llama.cpp (steer_gguf): the HTTP engines never expose hidden states."""
 import concurrent.futures
 import functools
 import hashlib
 import json
+import os
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
 from shared import db
 
 MODEL = "mlx-community/Qwen3.5-4B-MLX-4bit"
-_M: dict[str, Any] = {}  # loaded model: name, model, tokenizer, layers, and what the taps do this call
+GGUF = "gguf:"  # a model name "gguf:<path>" runs on llama.cpp, any other on MLX
+HF_CACHE = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
+_M: dict[str, Any] = {}  # loaded model: name, its backend, layers
 
 
 # MLX keeps its GPU streams per thread, and the server answers each request on whichever worker is free: a model loaded on one thread and run
@@ -36,7 +39,6 @@ def _on_mlx(f: Any) -> Any:
 def local_models() -> list[str]:
     """The MLX chat models downloaded on this Mac (the Hugging Face cache), besides the default: each can be loaded here and steered.
     A model counts when its snapshot has weights, a chat template and a text-generating architecture: speech models and bases are left out."""
-    import os
     hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
     out = []
     for d in sorted(hub.glob("models--*")) if hub.is_dir() else []:
@@ -54,6 +56,36 @@ def local_models() -> list[str]:
     return [m for m in dict.fromkeys(out) if m != MODEL]
 
 
+class Backend(Protocol):
+    """What runs the model: steer_mlx (MLX, in this process on a Mac) or steer_gguf (llama.cpp, a GGUF file). Strengths are in MLX units;
+    scale turns them into this backend's."""
+    name: str
+    n: int  # layers
+    scale: float
+
+    def load(self, name: str) -> None: ...
+    def unload(self) -> None: ...
+    def states(self, texts: list[str], pool: str, raw: bool) -> np.ndarray: ...  # [layers, texts, width]
+    def generate(self, messages: list[dict], add: dict[int, np.ndarray], max_tokens: int, temp: float, schema: dict | None) -> str: ...
+
+
+def backend_for(name: str) -> Any:
+    if name.startswith(GGUF):
+        from shared import steer_gguf as b
+    else:
+        from shared import steer_mlx as b
+    b.scale = b.SCALE
+    return b
+
+
+def local_ggufs() -> list[str]:
+    """gguf:<path> for every GGUF in the Hugging Face cache (where Unsloth saves them) that is a chat model's weights: projectors, vocab-only
+    files and speech models left out. A Qwen3.5-4B first: the spike's model."""
+    out = sorted(str(p) for p in HF_CACHE.rglob("*.gguf") if not re.search(r"(?i)mmproj|vocab|audio|speech|tts|whisper", p.name)) if HF_CACHE.is_dir() else []
+    out.sort(key=lambda p: not re.search(r"(?i)qwen3\.5-4b", Path(p).name))
+    return [GGUF + p for p in dict.fromkeys(out)]
+
+
 @_on_mlx
 def load(name: str = MODEL) -> None:
     with _gen_lock:  # never swap models under a read or a reply in flight
@@ -61,7 +93,7 @@ def load(name: str = MODEL) -> None:
 
 
 def current() -> str:
-    """The MLX model steering works on: the loaded one, else the default."""
+    """The model steering works on: the loaded one, else the default."""
     return _M.get("name") or MODEL
 
 
@@ -74,81 +106,31 @@ def unload() -> bool:
     """Free the in-process model, so another engine can have the memory. True if one was loaded."""
     if not loaded():
         return False
-    import gc
-
-    import mlx.core as mx
     with _gen_lock:
+        if b := _M.get("backend"):
+            b.unload()
         _M.clear()
-        gc.collect()
-        (getattr(mx, "clear_cache", None) or mx.metal.clear_cache)()
     return True
 
 
 def _load(name: str = MODEL) -> dict[str, Any]:
     if _M.get("name") == name:
         return _M
-    import mlx.nn as nn
-    from mlx_lm import load
-
-    model, tok = load(name)
-    inner = model
-    for p in ("language_model", "model"):
-        inner = getattr(inner, p, inner)
-
-    class Tap(nn.Module):
-        """One decoder layer as before, plus: add this call's vector to its output, and keep its last-token state."""
-        def __init__(self, layer: Any, i: int):
-            super().__init__()
-            self.layer, self.i, self.is_linear = layer, i, getattr(layer, "is_linear", False)
-
-        def __getattr__(self, k: str) -> Any:  # a model may read its layers' own fields (Gemma: layer_type)
-            try:
-                return super().__getattr__(k)
-            except AttributeError:
-                return getattr(super().__getattr__("layer"), k)
-
-        def __call__(self, x: Any, *a: Any, **kw: Any) -> Any:  # other models pass more than mask and cache
-            out = self.layer(x, *a, **kw)
-            h = out[0] if isinstance(out, tuple) else out  # Gemma's layers return (hidden, kv, offset)
-            if (v := _M["add"].get(self.i)) is not None:
-                h = h + v
-            if _M["grab"] is not None:
-                _M["grab"][self.i] = h.mean(axis=1) if _M.get("pool") == "mean" else h[:, -1, :]
-            return (h, *out[1:]) if isinstance(out, tuple) else h
-
-    for i, layer in enumerate(inner.layers):  # pipeline_layers is the same list, so both paths see the taps
-        inner.layers[i] = Tap(layer, i)
+    if b := _M.get("backend"):  # one model in memory: the other backend's leaves first
+        b.unload()
     _M.clear()
-    _M.update(name=name, model=model, tok=tok, n=len(inner.layers), add={}, grab=None, norm={})
+    b = backend_for(name)
+    b.load(name)
+    _M.update(name=name, backend=b, n=b.n)
     return _M
-
-
-def _prompt(tok: Any, text: str | list[dict[str, str]]) -> str:
-    msgs = [{"role": "user", "content": text}] if isinstance(text, str) else text
-    try:
-        return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-    except TypeError:
-        return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
 
 @_on_mlx
 def states(texts: list[str], name: str | None = None, pool: str = "last", raw: bool = False) -> np.ndarray:
     """Each text's hidden state after every layer, as [layers, texts, width]: its last token's, or (pool "mean") the mean over all its
     tokens. raw: the text as it is, not wrapped as a chat turn (a passage, not a question)."""
-    import mlx.core as mx
-
     with _gen_lock:  # unload and generate take it too: the model cannot leave mid-read
-        m = _load(name or current())
-        out = []
-        try:
-            for t in texts:
-                m["grab"], m["pool"] = {}, pool
-                ids = mx.array(m["tok"].encode(t if raw else _prompt(m["tok"], t)))[None]
-                m["model"](ids)
-                out.append(np.stack([np.array(m["grab"][i][0].astype(mx.float32)) for i in range(m["n"])]))
-        finally:
-            m["grab"], m["pool"] = None, "last"
-    return np.stack(out, axis=1)
+        return _load(name or current())["backend"].states(texts, pool, raw)
 
 
 def rfm(X: np.ndarray, y: np.ndarray, iters: int = 5, ridge: float = 1e-3) -> tuple[np.ndarray, float]:
@@ -209,7 +191,7 @@ def _dir() -> Path:
     """Concepts are a model's own: the default model's in data/steer, any other's in a folder of its own."""
     p = Path(db.DB_PATH).parent / "steer"
     if current() != MODEL:
-        p = p / current().replace("/", "--")
+        p = p / re.sub(r"[/:]+", "--", current())
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -220,27 +202,23 @@ def vectors(concept: str) -> dict[str, np.ndarray]:
 
 
 @_on_mlx
-def generate(text: str | list[dict[str, str]], steer: dict[str, float] | None = None, max_tokens: int = 120, temp: float = 0.0, name: str | None = None) -> str:
+def generate(text: str | list[dict[str, str]], steer: dict[str, float] | None = None, max_tokens: int = 120, temp: float = 0.0, name: str | None = None,
+             schema: dict | None = None) -> str:
     """A reply (to a text, or to chat messages) with each concept in steer added at every layer (a mean-difference one only in its band),
-    eps times that layer's mean state norm (negative: away from it). On Qwen3.5-4B, at all 31 layers: 0.01-0.02 shifts the tone, 0.04 writes
-    in the concept, 0.1 and up breaks into repeated tokens; in the middle band 0.08 still reads well."""
-    import mlx.core as mx
-    from mlx_lm import generate as gen
-    from mlx_lm.sample_utils import make_sampler
-
-    with _gen_lock:  # the load too: a swap to another model mid-read (a learning step on its own model) would pull the taps out from under it
+    eps times the backend's scale times that layer's mean state norm (negative: away from it). On Qwen3.5-4B (MLX), at all 31 layers:
+    0.01-0.02 shifts the tone, 0.04 writes in the concept, 0.1 and up breaks into repeated tokens; in the middle band 0.08 still reads well.
+    schema: a JSON schema the reply must follow, where the backend can hold it to one (llama.cpp's grammar)."""
+    with _gen_lock:  # the load too: a swap to another model mid-read (a learning step on its own model) would pull the vectors out from under it
         m = _load(name or current())
-        add: dict[int, Any] = {}
+        b = m["backend"]
+        add: dict[int, np.ndarray] = {}
         for concept, eps in (steer or {}).items():
             z = vectors(concept)
-            lo, hi = (int(m["n"] * f) for f in z["band"]) if "band" in z else (1, m["n"])  # a mean-difference vector rides its middle band only
+            lo, hi = (int(b.n * f) for f in z["band"]) if "band" in z else (1, b.n)  # a mean-difference vector rides its middle band only
             for i in range(max(1, lo), hi):
-                add[i] = add.get(i, 0) + mx.array((eps * z["norm"][i] * z["v"][i]).astype(np.float32))
-        m["add"] = add
-        try:
-            return gen(m["model"], m["tok"], _prompt(m["tok"], text), max_tokens=max_tokens, sampler=make_sampler(temp=temp))
-        finally:
-            m["add"] = {}
+                add[i] = add.get(i, 0) + (eps * b.scale * z["norm"][i] * z["v"][i]).astype(np.float32)
+        msgs = [{"role": "user", "content": text}] if isinstance(text, str) else text
+        return b.generate(msgs, add, max_tokens, temp, schema)
 
 
 ON: dict[str, float] = {}  # what the character's own steps are steered by right now; the harness sets it around its executor, so the planner and judge never are
@@ -423,9 +401,19 @@ def truth_concept() -> str:
 LEVELS = (0.0, 0.01, 0.02, 0.03)  # eps the controller chooses between: off, a hint, a shifted tone, writing in its world; 0.04 invents facts, 0.06 breaks
 
 
-def available() -> bool:
+def mlx_available() -> bool:
     import importlib.util
     return importlib.util.find_spec("mlx_lm") is not None
+
+
+def gguf_available() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("llama_cpp") is not None
+
+
+def available() -> bool:
+    """Some backend can steer here: MLX (a Mac) or llama-cpp-python."""
+    return mlx_available() or gguf_available()
 
 
 def score(texts: list[str], concept: str, name: str | None = None) -> list[float]:

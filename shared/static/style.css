@@ -125,6 +125,31 @@ p { margin: 0; }
 .chip[data-status="checking"]::before { animation: blink 1s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: .25; } }
 
+/* ---------- Discord chip ---------- */
+.dc-chip {
+  --dc: #5865f2;
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; text-decoration: none;
+  font-size: var(--fs-ui); font-weight: var(--fw-ui); color: var(--pencil);
+  border: 1px solid var(--rule); border-radius: 999px; padding: 4px 12px 4px 9px; margin-right: 8px;
+}
+.dc-chip[hidden] { display: none; }
+.dc-logo { width: 16px; height: 16px; flex: none; transition: color .3s; }
+.dc-dots { display: none; gap: 3px; }
+.dc-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--dc); animation: dc-dot 1.2s ease-in-out infinite; }
+.dc-dots i:nth-child(2) { animation-delay: .15s; }
+.dc-dots i:nth-child(3) { animation-delay: .3s; }
+.dc-chip[data-state="connecting"] .dc-logo { animation: blink 1s ease-in-out infinite; }
+.dc-chip[data-state="on"], .dc-chip[data-state="replying"] { color: var(--ink); border-color: var(--dc); }
+.dc-chip[data-state="on"] .dc-logo { color: var(--dc); animation: dc-glow 3s ease-in-out infinite; }
+.dc-chip[data-state="replying"] { box-shadow: 0 0 12px rgb(88 101 242 / .45); }
+.dc-chip[data-state="replying"] .dc-logo { color: var(--dc); animation: dc-hop .9s ease-in-out infinite; }
+.dc-chip[data-state="replying"] .dc-dots { display: inline-flex; }
+@keyframes dc-glow { 50% { filter: drop-shadow(0 0 5px rgb(88 101 242 / .9)); } }
+@keyframes dc-hop { 0%, 100% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-3px) rotate(-8deg); } 60% { transform: translateY(0) rotate(6deg); } }
+@keyframes dc-dot { 0%, 60%, 100% { opacity: .25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .dc-chip .dc-logo, .dc-dots i { animation: none; } }
+@media (max-width: 640px) { .dc-chip { padding: 8px; } .dc-chip .dc-label { display: none; } }
+
 /* ---------- controls ---------- */
 .btn {
   border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
@@ -618,6 +643,8 @@ fieldset.nb-field > legend { margin-bottom: 8px; }
 @media (max-width: 860px) {
   .topbar { gap: 8px 16px; padding: 10px 16px; height: auto; min-height: 56px; flex-wrap: wrap; }
   .topbar .chip { margin-left: auto; }
+  .topbar .dc-chip { margin-left: auto; }
+  .topbar .dc-chip:not([hidden]) + .chip { margin-left: 0; }
   .page-extra { order: 3; flex-basis: 100%; }
   .page-extra:empty { display: none; }
   .library { padding: 28px 20px 48px; }

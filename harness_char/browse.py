@@ -93,7 +93,7 @@ class Driver:
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(channel="chrome", headless=False, args=self.ARGS)  # its own temporary profile, never yours
+                browser = pw.chromium.launch(channel="chrome" if chrome() else None, headless=False, args=self.ARGS)  # its own temporary profile, never yours
                 ctx = browser.new_context(viewport={"width": W, "height": H})
                 ctx.on("page", lambda p: self._cast(p))  # a link that opens a new tab: the screen follows it
                 self._cast(ctx.new_page())
@@ -132,6 +132,21 @@ class Driver:
 
 
 DRIVER: dict[str, Any] = {}
+
+
+def chrome() -> bool:
+    """Google Chrome is installed (the Mac). Without it the window is Playwright's own Chromium (the Deck), when it was downloaded."""
+    import os
+    import shutil
+    return any(os.path.exists(p) for p in ("/Applications/Google Chrome.app", "/opt/google/chrome/chrome")) or bool(shutil.which("google-chrome"))
+
+
+def window() -> bool:
+    """A browser window can be opened here: Chrome, or Playwright's Chromium."""
+    if chrome():
+        return True
+    from pathlib import Path
+    return any(Path.home().joinpath(".cache/ms-playwright").glob("chromium-*/chrome-linux*/chrome"))
 
 
 def launch() -> Any:
@@ -320,6 +335,8 @@ def validate(cmds: list[dict[str, str]], need_page: bool = True) -> tuple[list[d
             why = "unknown command"
         elif name == "opinion":
             continue  # added at the end, always
+        elif name == "open" and not _url(arg) and (words := re.sub(r"^(?:the|a)\s+", "", arg.strip("\"' .").strip(), flags=re.I)):
+            name, arg = "search", words  # "open fandomwiki": no address, so search for it (a small planner names sites it can't spell)
         elif name == "open" and not (arg := _url(arg)):
             why = "no web address to open"
         elif name in ("search", "click") and not arg:
@@ -821,6 +838,8 @@ def start(task: str, auto: bool = False, plan: str = "") -> dict[str, Any]:
     task = " ".join((task or "").split())[:500]
     if not task:
         raise ValueError("Tell it what to do on the web, like: go to youtube and play a song you like.")
+    who = char.get_profile()["name"]  # "read about you": you is the persona, by name, so the planner can search for it
+    task = re.sub(r"\b(about|on|for|of)\s+(?:you|yourself)\b", lambda m: f"{m[1]} {who}", task, flags=re.I)
     with _lock:
         if RUN.get("status") in ("waiting", "planning", "running"):
             raise RuntimeError("It is already browsing. Stop that one first.")

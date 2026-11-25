@@ -106,6 +106,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
   let stream = null; // /pipeline: {layer, until}, the mesh layer whose nodes send particles into Dot, and until which tick
   let eyeTask = null, grow = 0, growTo = 0, detached = false, learning = false, lift = 1, yaw = .5, pitch = -.45, drag = null, moved = 0, tick = 0, ptr = null, ex = 0, ey = 0, happy = 0, blinkAt = 120, talk = 0, morph = 0, slab = null, wet = 1, px = 0, py = 0, busy = false, lit = -1, litT = 0, sparks = [], rings = [], gulp = [];
   const hash = (t) => [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  let lowPower = false, costE = 0; // a slow machine (the Deck): set once frames cost too much; see frame()
   function fit() { const d = devicePixelRatio || 1; W = root.clientWidth; H = root.clientHeight; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); K = Math.max(.4, Math.min(W / (2.2 * RS + 160), (H - 150) / (2.3 * RS), 1.6)); cx = W / 2; cy = 56 + (H - 150) / 2; bcx = cx; bK = K; } // the sphere sits between the top bar and the hint and input, clear of both
   const ro = new ResizeObserver(() => root.isConnected ? fit() : ro.disconnect()); ro.observe(root); fit();
   function P(x, y, z) { y *= lift; const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(pitch), d = Math.sin(pitch), x1 = x * a + z * b, z1 = -x * b + z * a, y1 = y * c - z1 * d, z2 = y * d + z1 * c, s = 700 / (700 + z2 * K) * (1 - .9 * gat * gat) * (1 + .3 * folE * (1 - gat)); // following you, the sky spreads a little wider
@@ -706,7 +707,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       if (ej !== undefined) { eyeQ[ej] = [qx, qy]; return; } // an eye's anchor: where its cut-out goes
       const lit = (workE > .05 || ph === "work") && Math.sin(v * 5 - tick * .08 + phs * .2) > .6, eaten = eatC && i % 7 < trip.ate ? eatC[i % 7] : null; // a wave of the working colour runs through it; flecks of what it took in ride in it
       g.globalAlpha = alpha * k * (rim ? 1 : Z < 0 ? (cloud.pic ? .82 + .18 * folE : .8 + .2 * folE) : cloud.pic ? .1 : .22) * (still || cloud.pic ? 1 : .85 + .15 * Math.sin(t * 1.5 + phs)); const fs = lit ? tc : eaten || c; if (fs !== lastFs) { g.fillStyle = fs; lastFs = fs; }
-      const d = (rim ? (cloud.pic ? 1.2 : 2.2) : Z < 0 ? (cloud.pic ? 1.15 : 1.6) : 1.1) * (.72 + .28 * Math.min(1, C[2])) * (1 + .3 * folE) * zg, gp = cloud.gap * sc * s * .8, dd = Math.min(Math.max(d, gp), 3 * zg); if (dd < 1.6) g.fillRect(qx - dd / 2, qy - dd / 2, dd, dd); else g.drawImage(ball(fs), qx - dd / 2, qy - dd / 2, dd, dd); }); // grown large, each dot grows a little with its spacing but leaves a gap: a body of round dots you can see through, not a solid print // following you, small: bigger, solider dots keep it crisp
+      const d = (rim ? (cloud.pic ? 1.2 : 2.2) : Z < 0 ? (cloud.pic ? 1.15 : 1.6) : 1.1) * (.72 + .28 * Math.min(1, C[2])) * (1 + .3 * folE) * zg, gp = cloud.gap * sc * s * .8, dd = Math.min(Math.max(d, gp), 3 * zg); if (dd < 1.6 || lowPower) { const e = lowPower ? Math.min(dd, 2) : dd; g.fillRect(qx - e / 2, qy - e / 2, e, e); } else g.drawImage(ball(fs), qx - dd / 2, qy - dd / 2, dd, dd); }); // grown large, each dot grows a little with its spacing but leaves a gap: a body of round dots you can see through, not a solid print // following you, small: bigger, solider dots keep it crisp
     if (cloud.eyeImg && eyeQ.length === 6 && !mo && ballE < .05) cloud.eyeImg.forEach((E, j) => { const a0 = eyeQ[j * 3], ax = eyeQ[j * 3 + 1], ay = eyeQ[j * 3 + 2], BIG = 1.2, ux = [(ax[0] - a0[0]) / E.r * BIG, (ax[1] - a0[1]) / E.r * BIG], uy = [(a0[0] - ay[0]) / E.r * BIG, (a0[1] - ay[1]) / E.r * BIG];
       const pitch = 1.6 * Math.max(1, zg), st = pitch / Math.max(.2, Math.hypot(ux[0], ux[1])), dsz = 1.1 * Math.max(1, zg), L = lids[j], r = E.r, af = L.arch > 0 ? L.arch / Math.max(L.k, .001) : 0, A = alpha * k * (asm < 1.6 && !still ? cl(asm - .6) : 1); // picture pixels, sampled a screen dot apart
       for (let dy = -E.R2, row = 0; dy <= E.R2; dy += st * .866, row++) for (let dx0 = -E.R2; dx0 <= E.R2; dx0 += st) { const dx = dx0 + (row % 2) * st / 2; // a staggered grid of dots, like a halftone, not squares
@@ -745,7 +746,12 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
     drop.style.translate = `${px - 24}px ${py - 24}px`; peek.style.translate = `${px - 24}px ${py - 24}px`; peek.style.setProperty("--lx", `${lx}px`); peek.style.setProperty("--ly", `${ly}px`);
     peek.classList.toggle("blink", tick % 190 > 183);
   }
-  function frame() {
+  // frames come slowly (a small CPU, or the model busy on the same chip): from then on it draws a lighter body, so it moves smoothly
+  function frame() { // its own cost, measured: over ~12 ms a frame on average leaves no room for 60 fps, so it goes lighter for good
+    const t0 = performance.now();
+    try { draw(); } finally { costE += (performance.now() - t0 - costE) * .05; if (!lowPower && tick > 10 && costE > 12) lowPower = true; }
+  }
+  function draw() {
     if (!root.isConnected) return; requestAnimationFrame(frame);
     if (root.querySelector(".sp-steer-modal")) return; // a dialog is open over it: rest
     tick++; if (talk > 0) talk--; if (litT > 0 && !--litT) lit = -1;
@@ -784,11 +790,12 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
       const bx0 = nr ? nr.left - cr.left : 0, by0 = nr ? nr.top - cr.top : 0, cols = nr ? Math.max(1, nr.width / 5 | 0) : 1, rows = nr ? Math.max(1, nr.height / 5 | 0) : 1, cells = cols * rows; let k = 0;
       const rule = new Uint8Array(nr ? cells : 0); if (nr) for (const q of lastRules) { const c0 = Math.round((q.left - nr.left) / 5), c1 = Math.round((q.right - nr.left) / 5) - 1, r0 = Math.round((q.top - nr.top) / 5), r1 = Math.round((q.bottom - nr.top) / 5) - 1; // each marked element's right and bottom edges
         for (let x = Math.max(0, c0); x <= Math.min(cols - 1, c1); x++) if (r1 >= 0 && r1 < rows) rule[r1 * cols + x] = 1; for (let y = Math.max(0, r0); y <= Math.min(rows - 1, r1); y++) if (c1 >= 0 && c1 < cols) rule[y * cols + c1] = 1; }
-      for (let r = 1; r < 100; r++) { const v = -1 + r / 50, rr = Math.sqrt(1 - v * v) * SR, n = Math.max(24, Math.round(380 * rr / SR)); // dense and faint: a veil of dots rather than a cage
+      const vRs = lowPower ? 3 : 1, vN = lowPower ? .3 : 1, vD = lowPower ? 1.5 : 1, vA = lowPower ? 2.8 : 1; // a slow machine: a tenth of the veil's ~30k dots, each bigger and brighter, so it still reads as a sphere
+      for (let r = 1; r < 100; r += vRs) { const v = -1 + r / 50, rr = Math.sqrt(1 - v * v) * SR, n = Math.max(24, Math.round(380 * vN * rr / SR)); // dense and faint: a veil of dots rather than a cage
         for (let j = 0; j < n; j++) { const a = j / n * 6.283 + r * .37, b = 1 + amp * (Math.sin(2 * a + v * 3 + bt) + .5 * Math.sin(3 * a - v * 2 - bt * 1.3) + .35 * Math.sin(9 * a + v * 11 + bt * 2.2));
-          const q = P(Math.cos(a) * rr * b, v * SR * b, Math.sin(a) * rr * b), z = q.z / SR, d = z < 0 ? .9 + .8 * -z : .8;
+          const q = P(Math.cos(a) * rr * b, v * SR * b, Math.sin(a) * rr * b), z = q.z / SR, d = (z < 0 ? .9 + .8 * -z : .8) * vD;
           const w = a / 6.283 + v * .35 + flow, ci = ((w % 1 + 1) % 1) * 64 | 0, glow2 = .75 + .25 * Math.sin((a + v * 2) * 2 - tick * .01); g.fillStyle = PAL[ci];
-          let al = (z < 0 ? .07 + .24 * -z : .045 - .028 * z) * glow2 * (1 + .4 * workE) * fade, qx = q.x, qy = q.y; k++;
+          let al = Math.min(1, (z < 0 ? .07 + .24 * -z : .045 - .028 * z) * glow2 * (1 + .4 * workE) * fade * vA), qx = q.x, qy = q.y; k++;
           if (nr) { const c = (k * 7919) % cells, cx2 = c % cols, cy2 = c / cols | 0, edge = cx2 === 0 || cy2 === 0 || cx2 === cols - 1 || cy2 === rows - 1 || rule[c], p = ease(cl(boxE * 1.7 - (k * .618 % 1) * .7)), tx = bx0 + cx2 * 5 + 2.5, ty = by0 + cy2 * 5 + 2.5;
             qx += (tx - qx) * p; qy += (ty - qy) * p - Math.sin(p * Math.PI) * 40; al += ((edge ? 1 : .12) * (k < cells * 1.2 ? 1 : .3) - al) * p; }
           g.globalAlpha = al; g.fillRect(qx - d / 2, qy - d / 2, d, d); } }
@@ -953,6 +960,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
   async function loadRoles() { if (ctl.roles) return;
     try { const [s, m] = await Promise.all([api("/settings"), api("/model/status").catch(() => ({ models: [] }))]);
       ctl.roles = { planner_model: s.planner_model || "", chat_model: s.chat_model || "", judge_model: s.judge_model || "" };
+      api("/char/clock").then((c) => { ctl.pace = c; paintReport(); }).catch(() => {});
       ctl.loaded = s.model_name || ""; ctl.models = (m.models || []).filter((x) => !/embed|asr|audio|tts|chatterbox|whisper|manifests\//i.test(x)); // only models that can talk
     } catch { ctl.roles = { error: true }; } paintReport(); }
   const auraOf = (id) => { let n = 7; for (const c of id || "") n = (n * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${n % 360} 85% 66%)`; }; // one colour per model: parts on the same model glow alike
@@ -1348,6 +1356,13 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
               h("button", { type: "submit", disabled: !!ctl.busy }, "Save models"))),
           h("details", { class: "sw-cmore", open: ctl.more || null, ontoggle: (e) => { ctl.more = e.target.open; } }, h("summary", {}, "Learning settings"), h("div", { class: "sw-dseg", role: "radiogroup", "aria-label": "Learning mode" }, ...Object.keys(MODE_DOES).map((m) => h("button", { type: "button", role: "radio", "aria-checked": String(d.mode === m), disabled: !!ctl.busy, onclick: () => act(`mode ${m}`, () => api("/char/wiring", { method: "POST", body: JSON.stringify({ mode: m }) }).then(() => `now ${m}`)) }, m))),
             h("p", { class: "sw-dmut" }, MODE_DOES[d.mode] || ""),
+            (() => { const P = ctl.pace; if (!P) return ""; // idle learning on the server's clock: it runs with the page closed
+              const save = (k, v, label) => act(label, () => api("/settings", { method: "PATCH", body: JSON.stringify({ [k]: v }) }).then(() => { ctl.pace = { ...P, [k]: v }; return `${label} saved`; }));
+              const num = (k, label, min, max) => h("label", {}, label, h("input", { type: "number", min, max, step: 1, value: P[k], disabled: !!ctl.busy, onchange: (e) => save(k, +e.target.value, label) }));
+              return h("div", { class: "sw-cpush" }, h("span", {}, h("b", {}, "Idle learning"), h("output", {}, `${n0(P.done_today)} of ${n0(P.idle_daily_cap)} today`)),
+                h("small", {}, P.idle_steps_per_hour ? `The server runs a step by itself up to ${P.idle_steps_per_hour} times an hour, page open or not, in curious, proactive and planner modes${P.quiet_hours ? `, never ${P.quiet_hours.replace("-", ":00 to ")}:00` : ""}, and never while it is replying.${P.quiet_now ? " Quiet hours now." : ""}` : "Off: it learns by itself only when you ask for a step."),
+                h("div", { class: "sw-cnums" }, num("idle_steps_per_hour", "steps an hour", 0, 60), num("idle_daily_cap", "a day at most", 0, 1000),
+                  h("label", {}, "quiet hours", h("input", { type: "text", value: P.quiet_hours, placeholder: "23-7", disabled: !!ctl.busy, "aria-label": "Quiet hours, from-to, like 23-7; empty for none", onchange: (e) => save("quiet_hours", e.target.value.trim(), "quiet hours") })))); })(),
             h("label", { class: "sw-cdial" }, h("span", {}, h("b", {}, "Curiosity dial"), h("output", {}, `×${n0(D.dial ?? 1)}`)),
               h("input", { type: "range", min: 0, max: 3, step: 0.25, value: D.dial ?? 1, disabled: !!ctl.busy, "aria-label": "Curiosity dial", oninput: (e) => { e.target.previousSibling.lastChild.textContent = `×${e.target.value}`; },
                 onchange: (e) => act("curiosity dial", () => api("/char/dial", { method: "POST", body: JSON.stringify({ curiosity: +e.target.value }) }).then((r) => `dial ×${r.dial}, curiosity now ${r.disposition.curiosity}`)) }),
@@ -1377,7 +1392,7 @@ function spWeb(root, { api, h, still, mind, wiring, step, reload, steer }) {
     rLast = Date.now();
     const typing = ctl.dragging || (panel.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName));
     if (rTab === "engines") loadRoles();
-    if (rTab === "controls") { loadRoles(); try { ctl.swap = await api("/model/swap"); } catch { ctl.swap = null; } }
+    if (rTab === "controls") { loadRoles(); try { ctl.swap = await api("/model/swap"); } catch { ctl.swap = null; } try { ctl.pace = await api("/char/clock"); } catch { /* the last one stays */ } }
     if (rTab === "journal") { try { jPages = (await api("/char/journal")).pages; } catch { jPages = jPages || []; } }
     if (rTab === "story") { try { [cTurns, sMesh] = await Promise.all([api("/char").then((x) => x.turns), api("/char/mesh")]); } catch { /* the next pull tries again */ } } // its last words, beside Dot
     if (rTab === "chat") { try { const [m, c, t] = await Promise.all([api("/char/mesh"), api("/char"), api("/char/tools").catch(() => ({ nodes: [], edges: [] }))]);

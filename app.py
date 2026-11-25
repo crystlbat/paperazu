@@ -13,9 +13,9 @@ from fastapi.staticfiles import StaticFiles
 import harness_char.routes
 import pdf_research.routes
 import shared.routes
-from harness_char import char
+from harness_char import char, clock, discord_bot
 from pdf_research import jobs, library, primer
-from shared import db, llm
+from shared import db, engines, llm, settings
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", "8765"))
@@ -25,11 +25,17 @@ PARTS = ("shared", "pdf_research", "harness_char")
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     db.init()
+    if why := engines.fallback_local():  # settings from the Mac naming MLX models, on a machine without MLX
+        print(why)
     char.init_db()
     library.pick_missing_templates()
     primer.reset_stale()
     jobs.start()
+    discord_bot.start(settings.get_all())  # only with a token set in Settings
+    clock.start()  # idle learning on the server's own clock, page open or not
     yield
+    clock.stop()
+    await discord_bot.stop()
     llm.stop_dory()  # the dory server this app started does not outlive it
 
 

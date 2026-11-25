@@ -304,7 +304,7 @@ def execute(plan: list[dict[str, Any]], s: settings.Settings, swaps: list[dict[s
         con = db.connect()
         top = con.execute("SELECT COALESCE(MAX(id), 0) AS m FROM char_memories").fetchone()["m"]
         con.close()
-        char.rest(True, only=p["name"], target=p["arg"] or None, force=True)
+        char.rest(True, only=p["name"], target=p["arg"] or None, force=True, wait=300)  # a step the page or the clock is running finishes first
         e = char.ENGINES.get(p["name"]) or {}
         ran = e.get("runs", 0) > runs
         con = db.connect()

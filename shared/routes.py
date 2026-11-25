@@ -17,17 +17,34 @@ def errors(e: ValidationError) -> dict[str, str]:
 
 
 
+SECRET = ("engines", "discord_token")  # engines carry keys: they come from /settings/engines, keys left out; the Discord token never leaves
+
+
+def page(s: settings.Settings) -> dict[str, Any]:
+    """Settings as the page sees them: no secrets, only whether the Discord token is set."""
+    return {**s.model_dump(exclude=set(SECRET)), "has_discord_token": bool(s.discord_token)}
+
+
 @router.get("/settings")
 def get_settings() -> dict[str, Any]:
-    return settings.stored().model_dump(exclude={"engines"})  # not a pipeline stage's override  # engines carry keys: they come from /settings/engines, keys left out
+    return page(settings.stored())  # not a pipeline stage's override
 
 
 @router.patch("/settings")
 def patch_settings(patch: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    patch.pop("has_discord_token", None)  # what GET adds: a page that sends it all back is not refused
+    if "discord_token" in patch:  # like an engine's key: an empty box keeps the saved token, null clears it
+        tok = patch.pop("discord_token")
+        if tok is None or str(tok).strip():
+            patch["discord_token"] = str(tok or "").strip()
     try:
-        return settings.update(patch).model_dump(exclude={"engines"})
+        out = settings.update(patch)
     except ValidationError as e:
         raise HTTPException(422, detail={"errors": errors(e)})
+    if "discord_token" in patch:
+        from harness_char import discord_bot  # here: the bot reads the character, which imports shared
+        discord_bot.restart()
+    return page(out)
 
 
 @router.get("/settings/engines")
@@ -60,7 +77,9 @@ def delete_engine(eid: str) -> dict[str, Any]:
 def use_engine(eid: str) -> dict[str, Any]:
     """Make an engine the one in use. Refused (409) while a model swap or other model work is going on."""
     try:
-        return engines.use(eid)
+        r = engines.use(eid)
+        r["settings"].pop("discord_token", None)
+        return r
     except KeyError:
         raise HTTPException(404, detail="There is no such engine.")
     except engines.Busy as e:

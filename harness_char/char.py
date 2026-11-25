@@ -11,13 +11,14 @@ import json
 import math
 import random
 import re
+import threading
 import time
 import urllib.parse
 from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-from harness_char import chibi, space
+from harness_char import chibi, clock, space
 from shared import db, llm, settings, websearch
 from pdf_research import jobs
 from harness_char.space import fresh
@@ -833,7 +834,7 @@ def speak(text: str) -> bytes:
 def mind() -> dict[str, Any]:
     """Everything the character holds, newest first, and the prompts it last sent the model."""
     con = db.connect()
-    rows = con.execute("SELECT id, title, content, source, created_at FROM char_memories WHERE id > ? AND NOT (source = 'sheet' AND (title LIKE 'Resting: %' OR title LIKE 'Entities: %' OR title LIKE 'Kept: %' OR title LIKE 'System: _' OR title = 'Mode' OR title LIKE 'Guess: %' OR title LIKE 'Checked: %' OR title LIKE 'Ground: %' OR title LIKE 'Claims: %' OR title LIKE 'Sources: %' OR title LIKE 'Gate: %' OR title LIKE 'Dial: %' OR title IN ('Tick', 'Reply', 'Baked') OR title LIKE 'Fail: %' OR title LIKE 'Correction: %' OR title LIKE 'Reviewed: %' OR title LIKE 'Asking: %' OR title LIKE 'Answered: %' OR title LIKE 'Run: %' OR title LIKE 'Stuck: %')) ORDER BY id DESC", (_start(),)).fetchall()
+    rows = con.execute("SELECT id, title, content, source, created_at FROM char_memories WHERE id > ? AND NOT (source = 'sheet' AND (title LIKE 'Resting: %' OR title LIKE 'Entities: %' OR title LIKE 'Kept: %' OR title LIKE 'System: _' OR title = 'Mode' OR title LIKE 'Guess: %' OR title LIKE 'Checked: %' OR title LIKE 'Ground: %' OR title LIKE 'Claims: %' OR title LIKE 'Sources: %' OR title LIKE 'Gate: %' OR title LIKE 'Dial: %' OR title IN ('Tick', 'Reply', 'Baked') OR title LIKE 'Fail: %' OR title LIKE 'Correction: %' OR title LIKE 'Reviewed: %' OR title LIKE 'Asking: %' OR title LIKE 'Answered: %' OR title LIKE 'Run: %' OR title LIKE 'Stuck: %' OR title LIKE 'Discord: %')) ORDER BY id DESC", (_start(),)).fetchall()
     con.close()
     p = get_profile()
     return {"who": p["name"], "persona": p["persona"], "memories": [dict(r) for r in rows], "open": _open_questions(_start()), "prompts": list(PROMPTS)[::-1]}
@@ -2692,7 +2693,18 @@ FILL = {"World": (120, "In one short sentence, where and when does {who} live an
         "Catchphrase": (60, "Give one short phrase {who} is known for saying. Answer with the phrase only.")}
 
 
-def rest(on_char: bool = False, n: int | None = 0, force: bool = False, only: str | None = None, target: str | None = None) -> dict[str, Any]:
+def rest(on_char: bool = False, n: int | None = 0, force: bool = False, only: str | None = None, target: str | None = None, wait: float = 0) -> dict[str, Any]:
+    """One learning step at a time (clock.STEP): asked for while another runs, the page's or the clock's, it comes back
+    {"busy": True} without stepping. `wait`: seconds to wait for its turn instead (a training run or a harness cycle)."""
+    if not (clock.STEP.acquire(timeout=wait) if wait > 0 else clock.STEP.acquire(blocking=False)):
+        return {"busy": True}
+    try:
+        return _rest(on_char, n, force, only, target)
+    finally:
+        clock.STEP.release()
+
+
+def _rest(on_char: bool = False, n: int | None = 0, force: bool = False, only: str | None = None, target: str | None = None) -> dict[str, Any]:
     """One tiny step while asleep: reflect, wonder, fill a sheet slot or practise a reply; the first kind with work does it.
     `only` runs that one kind (the harness executor); `target` aims the kinds in TARGETS at one topic, note id or name."""
     init_db()
@@ -3384,7 +3396,25 @@ def correct(reply: str, fired: list[dict[str, Any]]) -> str:
     return (f"{lead} {reply}".strip() if lead else reply)
 
 
+REPLYING = threading.Event()  # a reply is being made (the page's or Discord's): the clock starts no step meanwhile
+_replies = {"n": 0}
+_replies_lock = threading.Lock()
+
+
 def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[str, Any]:
+    with _replies_lock:
+        _replies["n"] += 1
+        REPLYING.set()
+    try:
+        return _say(text, learn_mode, answering)
+    finally:
+        with _replies_lock:
+            _replies["n"] -= 1
+            if not _replies["n"]:  # two replies at once (the page and Discord): set until the last one ends
+                REPLYING.clear()
+
+
+def _say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[str, Any]:
     """Process a conversational turn in /char with coupled dynamics and dynamic persona adaptation."""
     init_db()
     s = settings.get_all()
@@ -3394,6 +3424,14 @@ def say(text: str, learn_mode: bool = False, answering: bool = False) -> dict[st
         st = state()
         return {"reply": f"Zzz… {get_profile()['name'].split()[0]} is asleep. Wake it with /wake or on Controls.", "events": [], "card": None, "questions": [], "recall": {"notes": [], "names": []}, "asleep": True,
                 **{k: st[k] for k in ("vars", "tables", "papers", "graph")}}
+    from harness_char import watch  # here: watch reads the persona from this module
+    if (said := watch.ask(text)) is not None:  # "tell me when ...", "what are you watching?", "stop watching ...": a standing task, in words
+        con = db.connect()
+        with con:
+            con.execute("INSERT INTO char_turns (role, text, events) VALUES ('user', ?, '[]'), ('dot', ?, '[]')", (text, said))
+        con.close()
+        st = state()
+        return {"reply": said, "events": [], "card": None, "questions": [], "recall": {"notes": [], "names": []}, **{k: st[k] for k in ("vars", "tables", "papers", "graph")}}
     q = _open_correction()
     if q and len(text.split()) >= 3 and not UP.search(text) and not text.strip().endswith("?"):  # an up is always an up, a question is a question, and "hii" is a greeting: none is an answer
         con = db.connect()

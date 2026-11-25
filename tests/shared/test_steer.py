@@ -1,5 +1,8 @@
 import json
+import types
+
 import numpy as np
+import pytest
 
 from shared import steer
 
@@ -31,7 +34,7 @@ def test_the_steer_engine_is_a_model_like_dory_and_unsloth(monkeypatch):
     s = settings.get_all().model_copy(update={"model_name": llm.STEER})
     assert llm.chat(s, [{"role": "user", "content": "hi"}]) == "Guardian reporting."  # no server: in-process, thinking stripped
     assert got["on"] == {}  # outside the harness's executor nothing is steered
-    monkeypatch.setattr(steer, "available", lambda: True)
+    monkeypatch.setattr(steer, "mlx_available", lambda: True)
     monkeypatch.setattr(llm, "_model_status", lambda s: {"status": "not_running", "label": "Model not running", "models": []})
     st = llm.model_status(s)
     assert llm.STEER in st["models"] and st["status"] == "ready"  # on offer even with Unsloth down
@@ -79,9 +82,11 @@ def test_another_mlx_model_chats_and_steers_in_process_one_at_a_time(monkeypatch
 
 
 def test_the_tap_keeps_a_layers_own_fields_and_call_arguments(monkeypatch):
-    import mlx.core as mx
+    mx = pytest.importorskip("mlx.core")
     import mlx.nn as nn
     import mlx_lm
+
+    from shared import steer_mlx
 
     class Layer(nn.Module):
         def __init__(self):
@@ -97,8 +102,8 @@ def test_the_tap_keeps_a_layers_own_fields_and_call_arguments(monkeypatch):
             self.layers = [Layer()]
 
     monkeypatch.setattr(mlx_lm, "load", lambda name: (Model(), None))
-    monkeypatch.setattr(steer, "_M", {})
-    m = steer._load("org/fake")
+    monkeypatch.setattr(steer_mlx, "_M", {})
+    m = steer_mlx._load("org/fake")
     tap = m["model"].layers[0]
     m["grab"] = {}
     out = tap(mx.zeros((1, 2, 3)), None, None, per_layer_input=mx.ones((1, 2, 3)))
@@ -236,3 +241,53 @@ def test_every_mlx_call_runs_on_one_thread():
     with ThreadPoolExecutor(3) as ex:
         names = set(ex.map(lambda _: name(), range(6)))
     assert len(names) == 1 and names.pop().startswith("mlx")
+
+
+def test_generate_scales_eps_by_backend(monkeypatch):
+    got = {}
+    fake = types.SimpleNamespace(name="gguf:/m.gguf", n=4, scale=1.5, load=lambda n: None, unload=lambda: None,
+                                 generate=lambda msgs, add, max_tokens, temp, schema: got.update(add=add) or "ok")
+    monkeypatch.setattr(steer, "_M", {})
+    monkeypatch.setattr(steer, "backend_for", lambda name: fake)
+    monkeypatch.setattr(steer, "vectors", lambda c: {"v": np.ones((4, 2)), "norm": np.full(4, 2.0), "band": np.array([0.25, 0.75])})
+    assert steer.generate("hi", {"c": 0.1}, name="gguf:/m.gguf") == "ok"
+    assert sorted(got["add"]) == [1, 2] and np.allclose(got["add"][1], 0.1 * 1.5 * 2.0)
+
+
+def test_backend_for_picks_by_name():
+    assert steer.backend_for("gguf:/x.gguf").__name__.endswith("steer_gguf")
+    assert steer.backend_for(steer.MODEL).__name__.endswith("steer_mlx")
+
+
+def test_local_ggufs_skips_projectors_and_puts_qwen_first(tmp_path, monkeypatch):
+    for f in ("a/mmproj-x.gguf", "b/LFM-2B.gguf", "c/Qwen3.5-4B-Q4_K_M.gguf", "d/ggml-vocab-x.gguf"):
+        (tmp_path / f).parent.mkdir(parents=True); (tmp_path / f).write_bytes(b"GGUF")
+    monkeypatch.setattr(steer, "HF_CACHE", tmp_path)
+    got = steer.local_ggufs()
+    assert got[0].endswith("Qwen3.5-4B-Q4_K_M.gguf") and len(got) == 2 and all(g.startswith("gguf:") for g in got)
+
+
+def test_json_schema_reaches_the_backend(monkeypatch):
+    from shared import llm, settings
+    got = {}
+    fake = types.SimpleNamespace(name="gguf:/m.gguf", n=4, scale=1.5, load=lambda n: None, unload=lambda: None,
+                                 generate=lambda msgs, add, max_tokens, temp, schema: got.update(msgs=msgs, schema=schema) or '{"a": 1}')
+    monkeypatch.setattr(steer, "backend_for", lambda name: fake)
+    monkeypatch.setattr(steer, "_M", {"name": "gguf:/m.gguf", "backend": fake, "n": 4})  # already loaded: no swap
+    S = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
+    s = settings.get_all().model_copy(update={"model_name": "gguf:/m.gguf"})
+    out = llm.chat(s, [{"role": "user", "content": "hi"}], response_format={"type": "json_schema", "json_schema": {"name": "x", "schema": S}})
+    assert out == '{"a": 1}' and got["schema"] == S and got["msgs"] == [{"role": "user", "content": "hi"}]
+
+
+def test_a_gguf_label_is_its_file_name():
+    from shared import llm
+    assert llm.short_name("gguf:/a/b/LFM3-Omni-2B-Q4_K_M.gguf") == "LFM3-Omni-2B-Q4_K_M"
+    assert llm.short_name("mlx:foo/bar") == "mlx:foo/bar"
+
+
+def test_fit_uses_the_steerable_model_this_machine_runs():
+    from shared import llm
+    from shared.settings import Settings
+    assert llm.steer_model(Settings(model_name="gguf:/m.gguf")) == "gguf:/m.gguf"
+    assert llm.steer_model(Settings(model_name="qwen-on-a-server")) == llm.STEER

@@ -154,16 +154,21 @@ def _run(plan_text: str | None = None) -> dict[str, Any]:
 
 def test_checker_rejects_with_reasons_and_puts_opinion_last():
     plan, rejected = browse.validate([{"name": "click", "arg": "x"}, {"name": "dance", "arg": ""}, {"name": "opinion", "arg": ""},
-                                      {"name": "open", "arg": "not a url"}, {"name": "open", "arg": "youtube.com"}, {"name": "search", "arg": ""},
+                                      {"name": "open", "arg": ""}, {"name": "open", "arg": "youtube.com"}, {"name": "search", "arg": ""},
                                       {"name": "wait", "arg": "999 seconds"}, {"name": "play", "arg": "the video: play the song on the page"}, *[{"name": "click", "arg": "the first video"}] * 5])
     assert plan == [{"name": "open", "arg": "https://youtube.com"}, {"name": "wait", "arg": "60"}, {"name": "play", "arg": "the video"}, *[{"name": "click", "arg": "the first video"}] * 3,
                     {"name": "opinion", "arg": ""}]
     why = {r["cmd"]: r["why"] for r in rejected}
     assert why["click x"] == "no page is open yet"
     assert why["dance"] == "unknown command"
-    assert why["open not a url"] == "no web address to open"
+    assert why["open"] == "no web address to open"
     assert why["search"] == "search needs what to search for" or why["search"].startswith("search needs")
     assert [r["why"] for r in rejected if r["cmd"] == "click the first video"] == ["at most 4 clicks per browse"] * 2
+
+
+def test_open_without_an_address_searches_for_it():
+    plan, rejected = browse.validate([{"name": "open", "arg": "the fandomwiki"}, {"name": "read", "arg": "Cortana"}])
+    assert plan == [{"name": "search", "arg": "fandomwiki"}, {"name": "read", "arg": "Cortana"}, {"name": "opinion", "arg": ""}] and rejected == []
 
 
 def test_youtube_story_plans_waits_then_searches_clicks_and_plays(monkeypatch):

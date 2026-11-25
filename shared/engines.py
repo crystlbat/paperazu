@@ -25,7 +25,8 @@ def _seeds(s: Settings) -> list[dict[str, Any]]:
                values={"base_url": "http://127.0.0.1:8080/v1", "model_name": "dory"}),
         Engine(id="unsloth", name="Unsloth Studio", kind="unsloth", note="Loads and swaps models on demand. Role models swap here.",
                values={"base_url": "http://127.0.0.1:8888/v1", "api_key": s.api_key}),
-        *([_mlx(s)] if steer.available() else []),
+        *([_mlx(s)] if steer.mlx_available() else []),
+        *([_gguf(s, g[0])] if steer.gguf_available() and (g := steer.local_ggufs()) else []),
     ]
     out = [e.model_dump() for e in seeds]
     live = {k: getattr(s, k) for k in ENGINE_KEYS}
@@ -42,12 +43,19 @@ def _mlx(s: Settings) -> Engine:
                   values={"base_url": "http://127.0.0.1:8888/v1", "api_key": s.api_key, "model_name": llm.STEER})
 
 
+def _gguf(s: Settings, model: str) -> Engine:
+    return Engine(id="gguf", name="Steer (llama.cpp)", kind="gguf", note="A GGUF run in this process on llama.cpp, so its hidden states can be steered.",
+                  values={"base_url": "http://127.0.0.1:8888/v1", "api_key": s.api_key, "model_name": model})
+
+
 def ensure_seeded() -> Settings:
     s = settings.get_all()
     if s.engines:
-        if steer.available() and not any(e.get("kind") == "mlx" for e in s.engines):
-            # shortcut: engines saved before the mlx kind get it added once; removing it brings it back, add a "dismissed" list if that annoys
+        # shortcut: engines saved before the mlx or gguf kind get it added once; removing it brings it back, add a "dismissed" list if that annoys
+        if steer.mlx_available() and not any(e.get("kind") == "mlx" for e in s.engines):
             s = settings.update({"engines": [*s.engines, _mlx(s).model_dump()]})
+        if steer.gguf_available() and not any(e.get("kind") == "gguf" for e in s.engines) and (g := steer.local_ggufs()):
+            s = settings.update({"engines": [*s.engines, _gguf(s, g[0]).model_dump()]})
         return s
     seeds = _seeds(s)
     here = next(e["id"] for e in seeds if e["values"].get("base_url") == s.base_url)
@@ -56,7 +64,7 @@ def ensure_seeded() -> Settings:
 
 def _probe(s: Settings, e: dict[str, Any]) -> dict[str, Any]:
     """Is the engine's server up, and what does it have loaded? Never raises."""
-    if e["kind"] == "mlx":  # no server to ask: it is ready when MLX is installed, loaded once a call needs it
+    if e["kind"] in ("mlx", "gguf"):  # no server to ask: it is ready when its backend is installed, loaded once a call needs it
         name = e["values"].get("model_name") or llm.STEER
         on = steer.loaded() and llm.mlx_loaded() == name
         return {"status": "ready", "label": "Loaded" if on else "Loads when needed", "models": [name], "loaded": [name] if on else []}
@@ -111,7 +119,7 @@ def use(eid: str) -> dict[str, Any]:
     new = settings.update(patch)
     llm.forget()
     note = ""
-    if before and before["id"] != eid and before["kind"] == "mlx" and steer.unload():  # its model leaves memory with it
+    if before and before["id"] != eid and before["kind"] in ("mlx", "gguf") and steer.unload():  # its model leaves memory with it
         llm.on_engine("model", "ok", "steer engine unloaded")
     if before and before["id"] != eid and before["kind"] == "llama.cpp":
         note = f"{before['name']} keeps its model in memory until you stop its server. Stop it before loading a model on {e['name']}."
@@ -139,6 +147,20 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
     settings.update(patch)
     llm.forget()
     return public(e)
+
+
+def fallback_local() -> str | None:
+    """At start, on a machine without MLX (settings copied from the Mac): MLX model names move to the first GGUF found. The message
+    when there is none either; None when nothing had to change or it moved."""
+    s = settings.get_all()
+    keys = [k for k in ("model_name", "planner_model", "chat_model", "judge_model") if llm.is_steer(getattr(s, k)) and not getattr(s, k).startswith(llm.GGUF)]
+    if steer.mlx_available() or not keys:
+        return None
+    if not (g := steer.local_ggufs()):
+        return "Steering is not available here: no MLX and no GGUF model found."
+    settings.update({k: g[0] for k in keys})
+    llm.forget()
+    return None
 
 
 def remove(eid: str) -> bool:

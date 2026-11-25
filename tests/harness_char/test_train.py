@@ -213,7 +213,7 @@ def test_a_pipeline_run_can_steer_another_mlx_model(monkeypatch):
     monkeypatch.setattr(char, "disposition", lambda: {"curiosity": 5.0, "maturity": 0.1})
     _run_with(monkeypatch, {"gather": "dory", "gather_steps": 1, "steer_steps": 1, "max_steps": 3, "steer_model": "mlx:org/gemma"})
     assert models == ["dory", "mlx:org/gemma"] and fits == ["mlx:org/gemma"]
-    with pytest.raises(ValueError, match="in-process MLX"):
+    with pytest.raises(ValueError, match="in-process model"):
         train.start({"gather": "dory", "steer_model": "dory"})
 
 
@@ -228,7 +228,7 @@ def test_fit_all_fits_each_mlx_model_in_turn_one_in_memory(monkeypatch, tmp_path
     got = train.fit_all([llm.STEER, "mlx:org/gemma", llm.STEER])
     assert loaded == [llm.STEER, "mlx:org/gemma"]  # each once, in order
     assert [(g["model"], g["world"], g["world_fit"], g["truth"]) for g in got] == [(llm.STEER, f"w-{llm.STEER}", 0.9, ""), ("mlx:org/gemma", "w-mlx:org/gemma", 0.9, "")]
-    with pytest.raises(ValueError, match="in-process MLX"):
+    with pytest.raises(ValueError, match="in-process model"):
         train.fit_all(["dory"])
 
 

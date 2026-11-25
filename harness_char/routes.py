@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 
 
-from harness_char import browse, char, chibi, harness, rehearse, space, train, verse
+from harness_char import browse, char, chibi, clock, harness, rehearse, space, text_forms, train, verse
 from shared import llm, settings
 
 router = APIRouter()
@@ -49,6 +49,18 @@ def char_entry(request: Request) -> Any:
     if "text/html" in request.headers.get("accept", ""):
         return RedirectResponse(url="/#char")
     return char.state()
+
+
+@router.get("/char/commands")
+def char_commands() -> list[dict[str, Any]]:
+    """Every slash command: name, aliases, what it does, whether it takes words, and where it runs (both, or the page only)."""
+    return text_forms.COMMANDS
+
+
+@router.post("/char/command")
+def char_command(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """A command run on the server and answered in text: {"name": "/pipeline", "arg": ""} -> {"text", "buttons"}."""
+    return text_forms.run(str(body.get("name") or ""), str(body.get("arg") or ""))
 
 
 @router.get("/char/notes")
@@ -141,9 +153,9 @@ def char_steer_direction(body: dict[str, Any] = Body(default={})) -> dict[str, A
 
 @router.post("/char/steer/fit")
 def char_steer_fit(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    """Fit the world and truth vectors for each named MLX model in turn (default: the steer engine)."""
+    """Fit the world and truth vectors for each named in-process model in turn (default: the steerable model this machine runs)."""
     try:
-        return {"fits": train.fit_all([str(m) for m in body.get("models") or [llm.STEER]])}
+        return {"fits": train.fit_all([str(m) for m in body.get("models") or [llm.steer_model(settings.get_all())]])}
     except (ValueError, RuntimeError) as e:
         raise HTTPException(400, detail=str(e))
 
@@ -399,6 +411,21 @@ def model_swap() -> dict[str, Any]:
     return dict(llm.SWAP)
 
 
+@router.get("/char/discord")
+def char_discord() -> dict[str, Any]:
+    """Whether the phone is connected over Discord and whether a reply for it is being made now (the page's Discord chip)."""
+    from harness_char import discord_bot  # here: discord.py loads only when asked
+    return discord_bot.status()
+
+
+@router.get("/char/clock")
+def char_clock() -> dict[str, Any]:
+    """The server's idle-learning clock for the Controls page: its pace, quiet hours and cap, and what it ran today."""
+    s, st = settings.get_all(), clock.state()
+    return {"idle_steps_per_hour": s.idle_steps_per_hour, "quiet_hours": s.quiet_hours, "idle_daily_cap": s.idle_daily_cap,
+            "done_today": st["done_today"], "last": st["last"].isoformat(timespec="minutes") if st["last"] else None, "quiet_now": clock.quiet(clock._now(), s.quiet_hours)}
+
+
 @router.post("/char/rest")
 def char_rest(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     if body.get("char") and train.active() and not body.get("only"):  # a training run is driving it: idle learning stands aside, one step at a time
@@ -416,7 +443,10 @@ def char_rest(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     only = body.get("only")
     if only is not None and only not in char.SYS_OF:
         raise HTTPException(422, detail=f"no step called {only}")
-    return char.rest(on_char=bool(body.get("char")), n=None if body.get("n") is None else int(body["n"]), force=bool(body.get("force")), only=only)
+    r = char.rest(on_char=bool(body.get("char")), n=None if body.get("n") is None else int(body["n"]), force=bool(body.get("force")), only=only)
+    if r.get("busy"):  # the server's clock (or another page) is running a step: one at a time, so this one is refused, not queued
+        return {"busy": True, "done": True, "kind": "", "topic": "", "note": "", "why": "it is already working on a step"}
+    return r
 
 
 @router.get("/verse")

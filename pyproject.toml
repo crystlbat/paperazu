@@ -11,8 +11,13 @@ dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "playwright>=1.65.2",
+    "discord.py>=2.4",
     "mlx-lm>=0.32.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
+
+[project.optional-dependencies]
+# the Steam Deck: steering on llama.cpp (build it with Vulkan: deploy/steamdeck/build-llama.sh)
+deck = ["llama-cpp-python>=0.3.37"]
 
 [tool.uv]
 # Not installed as a package: the Desktop is in iCloud, which marks files in .venv hidden,
